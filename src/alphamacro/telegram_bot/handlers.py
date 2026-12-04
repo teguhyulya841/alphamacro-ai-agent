@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import inspect
 import logging
 import threading
 import time
@@ -17,7 +18,11 @@ from telebot.types import LinkPreviewOptions
 from alphamacro import __version__
 from alphamacro.config import BotSettings
 from alphamacro.exceptions import InvalidQueryError
-from alphamacro.telegram_bot.formatting import markdown_to_telegram_html, split_message
+from alphamacro.models import RouteQuery
+from alphamacro.telegram_bot.formatting import (
+    render_and_split_telegram_html,
+    render_trust_badge,
+)
 from alphamacro.telegram_bot.throttle import (
     ActiveUserRegistry,
     SlidingWindowRateLimiter,
@@ -30,6 +35,17 @@ _TRANSIENT_NETWORK_ERRORS = (
     requests.exceptions.ConnectionError,
     requests.exceptions.Timeout,
 )
+
+
+def _supports_kwarg(fn: Any, kwarg: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kwarg in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
 
 WELCOME_HTML = (
     "\U0001f916 <b>AlphaMacro-Crypto Agent</b>\n"
@@ -168,10 +184,12 @@ class BotController:
             link_preview_options=_NO_PREVIEW,
         )
 
-    def _send_markdown(self, chat_id: int, markdown_chunk: str) -> None:
-        """Send as HTML; if Telegram rejects the markup, resend as plain text."""
+    def _send_formatted_chunk(
+        self, chat_id: int, markdown_chunk: str, html_chunk: str
+    ) -> None:
+        """Send pre-rendered HTML; if Telegram rejects markup, resend plain text."""
         try:
-            self._send_html(chat_id, markdown_to_telegram_html(markdown_chunk))
+            self._send_html(chat_id, html_chunk)
         except ApiTelegramException as exc:
             if exc.error_code != 400:
                 raise
@@ -266,21 +284,42 @@ class BotController:
         logger.info("Processing request user_id=%s length=%d", user_id, len(query))
 
         placeholder_id: int | None = None
-        try:
-            placeholder = self._bot.send_message(
-                chat_id,
-                "\u23f3 <i>Menganalisis data makro &amp; pasar terkini...</i>",
-                parse_mode="HTML",
-            )
-            placeholder_id = placeholder.message_id
-        except Exception:
-            logger.debug("Could not send placeholder", exc_info=True)
+        placeholder_lock = threading.Lock()
+
+        def send_research_placeholder() -> None:
+            nonlocal placeholder_id
+            with placeholder_lock:
+                if placeholder_id is not None:
+                    return
+                try:
+                    placeholder = self._bot.send_message(
+                        chat_id,
+                        "\u23f3 <i>Menganalisis data makro &amp; pasar terkini...</i>",
+                        parse_mode="HTML",
+                    )
+                    placeholder_id = placeholder.message_id
+                except Exception:
+                    logger.debug("Could not send placeholder", exc_info=True)
+
+        def on_route(route: RouteQuery) -> None:
+            if route.category != "CONVERSATIONAL":
+                send_research_placeholder()
+
+        supports_on_route = _supports_kwarg(self._engine.run, "on_route")
+        if not supports_on_route:
+            send_research_placeholder()
 
         result = None
         error_html: str | None = None
         with TypingIndicator(self._bot, chat_id):
             try:
-                result = self._engine.run(query, user_id=user_id, channel="telegram")
+                run_kwargs: dict[str, Any] = {
+                    "user_id": user_id,
+                    "channel": "telegram",
+                }
+                if supports_on_route:
+                    run_kwargs["on_route"] = on_route
+                result = self._engine.run(query, **run_kwargs)
             except InvalidQueryError as exc:
                 error_html = f"\u26a0\ufe0f {html.escape(str(exc))}"
             except Exception:
@@ -299,9 +338,15 @@ class BotController:
             self._send_html(chat_id, error_html or "AI tidak menghasilkan jawaban.")
             return
 
+        rendered_md = result.render_markdown(include_header=False)
+        trust_badge = render_trust_badge(result)
+        chunk_pairs = render_and_split_telegram_html(rendered_md)
+
         try:
-            for chunk in split_message(result.render_markdown(include_header=False)):
-                self._send_markdown(chat_id, chunk)
+            for idx, (md_chunk, html_chunk) in enumerate(chunk_pairs):
+                if idx == len(chunk_pairs) - 1 and trust_badge:
+                    html_chunk = f"{html_chunk}\n\n{trust_badge}"
+                self._send_formatted_chunk(chat_id, md_chunk, html_chunk)
                 self._sleep(0.5)  # stay under Telegram's per-chat flood limits
         except _TRANSIENT_NETWORK_ERRORS as exc:
             logger.exception(

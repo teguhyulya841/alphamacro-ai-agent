@@ -2,6 +2,11 @@ import re
 
 import pytest
 
+from alphamacro.formatting import (
+    render_and_split_telegram_html,
+    render_trust_badge,
+)
+from alphamacro.models import AgentResult, ConfidenceLevel, ConfidenceReport
 from alphamacro.telegram_bot.formatting import markdown_to_telegram_html as to_html
 from alphamacro.telegram_bot.formatting import split_message
 
@@ -87,6 +92,48 @@ def test_split_keeps_code_fences_balanced():
         assert chunk.count("```") % 2 == 0
 
 
+def test_render_and_split_keeps_pre_tags_balanced():
+    text = "```\n" + "\n".join(f"line {i}" for i in range(120)) + "\n```"
+    pairs = render_and_split_telegram_html(text, limit=300)
+    assert len(pairs) > 1
+    for _md, html_chunk in pairs:
+        assert html_chunk.count("<pre>") == html_chunk.count("</pre>")
+
+
 def test_split_limit_guard():
     with pytest.raises(ValueError):
         split_message("x", limit=10)
+
+
+# ---- trust badges ----------------------------------------------------
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [
+        (ConfidenceLevel.HIGH, "Verified"),
+        (ConfidenceLevel.MEDIUM, "Partially verified"),
+        (ConfidenceLevel.LOW, "Low confidence, verify manually"),
+    ],
+)
+def test_render_trust_badge_levels(level, expected):
+    result = AgentResult(
+        "q",
+        "MACRO",
+        "r",
+        "now",
+        "isi",
+        confidence=ConfidenceReport(level=level, score=0.8),
+        show_audit_footer=True,
+    )
+    assert expected in render_trust_badge(result)
+
+
+def test_render_trust_badge_hidden_when_footer_disabled():
+    result = AgentResult(
+        "halo",
+        "CONVERSATIONAL",
+        "sapaan",
+        "now",
+        "Halo!",
+        show_audit_footer=False,
+    )
+    assert render_trust_badge(result) == ""

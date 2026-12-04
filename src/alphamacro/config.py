@@ -126,6 +126,28 @@ class Settings(BaseSettings):
     agent_max_attempts: int = Field(default=3, ge=1, le=10)
     # Total time budget across all agent attempts for one request (seconds).
     agent_overall_timeout: int = Field(default=240, ge=10)
+    # Conversational fast-path controls (Fase 1).
+    conversational_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices(
+            "conversational_enabled", "CONVERSATIONAL_ENABLED"
+        ),
+    )
+    conversational_llm_timeout: int = Field(
+        default=20,
+        ge=1,
+        validation_alias=AliasChoices(
+            "conversational_llm_timeout", "CONVERSATIONAL_LLM_TIMEOUT"
+        ),
+    )
+    conversational_max_attempts: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        validation_alias=AliasChoices(
+            "conversational_max_attempts", "CONVERSATIONAL_MAX_ATTEMPTS"
+        ),
+    )
     # Tavily settings. "basic" with fewer results means smaller, faster context.
     tavily_max_results: int = Field(default=5, ge=1, le=20)
     tavily_search_depth: Literal["basic", "advanced"] = "advanced"
@@ -420,11 +442,13 @@ class WorkerSettings(BaseSettings):
 
     model_config = SettingsConfigDict(extra="ignore", populate_by_name=True)
 
-    telegram_token: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = Field(  # noqa: E501
-        default=None,
-        validation_alias=AliasChoices(
-            "telegram_token", "TELEGRAM_BOT_TOKEN", "TELEGRAM_TOKEN"
-        ),
+    telegram_token: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = (
+        Field(
+            default=None,
+            validation_alias=AliasChoices(
+                "telegram_token", "TELEGRAM_BOT_TOKEN", "TELEGRAM_TOKEN"
+            ),
+        )
     )
     telegram_chat_id: Annotated[str | None, BeforeValidator(_empty_to_none)] = Field(
         default=None,

@@ -6,7 +6,13 @@ from telebot.apihelper import ApiTelegramException
 
 from alphamacro.config import BotSettings
 from alphamacro.exceptions import InvalidQueryError
-from alphamacro.models import AgentResult, Source
+from alphamacro.models import (
+    AgentResult,
+    ConfidenceLevel,
+    ConfidenceReport,
+    RouteQuery,
+    Source,
+)
 from alphamacro.telegram_bot.handlers import BotController
 from alphamacro.telegram_bot.throttle import (
     ActiveUserRegistry,
@@ -41,18 +47,45 @@ class FakeBot:
 
 
 class FakeEngine:
-    def __init__(self, error=None):
+    def __init__(self, error=None, category="MACRO", conversational=False):
         self.error = error
+        self.category = category
+        self.conversational = conversational
         self.calls = []
 
-    def run(self, query, **_kwargs):
+    def run(self, query, **kwargs):
         self.calls.append(query)
+        on_route = kwargs.get("on_route")
+        if on_route is not None:
+            on_route(RouteQuery(category=self.category, reasoning="test"))
         if self.error:
             raise self.error
+        if self.conversational:
+            return AgentResult(
+                query,
+                "CONVERSATIONAL",
+                "sapaan",
+                "now",
+                "Halo! Ada yang bisa dibantu?",
+                show_audit_footer=False,
+            )
         return AgentResult(
-            "q", "MACRO", "r", "now", "## Ringkasan\n**BTC** stabil",
-            sources=[Source("CG", "https://www.coingecko.com")],
-        )  # fmt: skip
+            "q",
+            self.category,
+            "r",
+            "now",
+            "## Ringkasan\n**BTC** stabil",
+            sources=[
+                Source("CG", "[https://www.coingecko.com](https://www.coingecko.com)")
+            ],
+            confidence=ConfidenceReport(
+                level=ConfidenceLevel.HIGH,
+                score=0.95,
+                grounding_score=1.0,
+                observation_count=1,
+            ),
+            show_audit_footer=True,
+        )
 
 
 def make_message(text="harga btc", user_id=42, chat_type="private"):
@@ -83,15 +116,28 @@ def texts(bot):
     return [t for _, t, _ in bot.sent]
 
 
-def test_success_flow_sends_html_and_cleans_placeholder():
+def test_success_flow_sends_html_trust_badge_and_cleans_placeholder():
     ctrl, bot, engine = controller()
     ctrl.on_text(make_message())
     assert engine.calls == ["harga btc"]
     assert bot.deleted  # placeholder removed
     report = next(t for t in texts(bot) if "Ringkasan" in t)
     assert "<b>Ringkasan</b>" in report
+    assert "<b>Verified</b>" in report
     assert any(kw.get("parse_mode") == "HTML" for _, _, kw in bot.sent)
     assert any("Sumber" in t for t in texts(bot))
+
+
+def test_conversational_skips_placeholder_and_trust_badge():
+    ctrl, bot, _ = controller(
+        engine=FakeEngine(category="CONVERSATIONAL", conversational=True)
+    )
+    ctrl.on_text(make_message("halo"))
+    assert len(bot.sent) == 1
+    assert bot.deleted == []
+    assert not any("Menganalisis" in t for t in texts(bot))
+    assert "Verified" not in texts(bot)[0]
+    assert "Halo! Ada yang bisa dibantu?" in texts(bot)[0]
 
 
 def test_internal_errors_are_not_leaked():

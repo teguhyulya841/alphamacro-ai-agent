@@ -1,22 +1,34 @@
+import typing
 from types import SimpleNamespace
 
 import pytest
 
+from alphamacro.constants import CATEGORIES
 from alphamacro.engine import AlphaMacroEngine
 from alphamacro.exceptions import AgentExecutionError, InvalidQueryError
-from alphamacro.models import AgentResult, RouteQuery, Source
+from alphamacro.models import AgentResult, Category, RouteQuery, Source
 from alphamacro.prompts import build_system_prompt
 from alphamacro.router import IntentRouter
 
 from .conftest import make_message as msg
 
 
-# ---- prompts ---------------------------------------------------------
+# ---- categories & prompts --------------------------------------------
+def test_category_literal_matches_constants():
+    assert typing.get_args(Category) == CATEGORIES
+
+
 def test_prompt_contains_date_and_category():
     prompt = build_system_prompt("MACRO", "2026-01-01 10:00 WIB")
     assert "2026-01-01 10:00 WIB" in prompt
     assert "MODE RISET: MACRO" in prompt
     assert "$current_date" not in prompt
+
+
+def test_prompt_conversational_uses_conversational_prompt():
+    prompt = build_system_prompt("CONVERSATIONAL", "2026-01-01 10:00 WIB")
+    assert "ALPHA INTELLIGENCE MENTOR" in prompt
+    assert "## Ringkasan Eksekutif" not in prompt
 
 
 def test_prompt_unknown_category_falls_back():
@@ -49,14 +61,34 @@ def test_router_falls_back(llm):
 # ---- models ----------------------------------------------------------
 def test_render_includes_sources_disclaimer_and_optional_header():
     result = AgentResult(
-        "q", "MACRO", "r", "now", "isi", sources=[Source("A", "https://a.com")]
+        "q",
+        "MACRO",
+        "r",
+        "now",
+        "isi",
+        sources=[Source("A", "[https://a.com](https://a.com)")],
     )
     full = result.render_markdown()
     assert "# ALPHA INTELLIGENCE REPORT" in full
-    assert "https://a.com" in full
+    assert "[https://a.com](https://a.com)" in full
     assert "bukan merupakan nasihat investasi" in full
     assert "ALPHA INTELLIGENCE REPORT" not in result.render_markdown(
         include_header=False
+    )
+
+
+def test_render_omits_audit_footer_when_disabled():
+    result = AgentResult(
+        "halo",
+        "CONVERSATIONAL",
+        "sapaan",
+        "now",
+        "Halo! Ada yang bisa dibantu?",
+        show_audit_footer=False,
+    )
+    assert result.render_markdown() == "Halo! Ada yang bisa dibantu?"
+    assert result.render_markdown(include_header=False) == (
+        "Halo! Ada yang bisa dibantu?"
     )
 
 
@@ -107,6 +139,7 @@ def test_engine_happy_path(settings):
     assert result.category == "CRYPTO_MARKET"
     assert result.query == "harga btc"
     assert result.warnings == []
+    assert result.show_audit_footer is True
     assert agent.config == {"recursion_limit": settings.recursion_limit}
 
 

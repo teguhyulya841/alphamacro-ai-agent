@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from typing import Any
 
@@ -38,6 +39,16 @@ logger = logging.getLogger(__name__)
 _RULES_CACHE_KEY = "scheduler:rules"
 _RULES_RETAIN_S = 86400 * 365
 _DIGEST_RETAIN_S = 86400 * 30
+
+
+def _supports_kwarg(fn: Any, kwarg: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kwarg in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
 
 
 def evaluate_alert_rule(
@@ -419,11 +430,14 @@ class ResearchScheduler:
 
         try:
             now = self._clock.now()
-            result: AgentResult = await self._engine.arun(
-                schedule.query,
-                user_id=f"digest:{schedule.digest_id}",
-                channel="scheduler",
-            )
+            arun_kwargs: dict[str, Any] = {
+                "user_id": f"digest:{schedule.digest_id}",
+                "channel": "scheduler",
+            }
+            if _supports_kwarg(self._engine.arun, "allow_conversational"):
+                arun_kwargs["allow_conversational"] = False
+
+            result: AgentResult = await self._engine.arun(schedule.query, **arun_kwargs)
             await self._mark_digest_ran(schedule, now)
 
             target_chat = chat_id or self._chat_id

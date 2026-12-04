@@ -18,7 +18,13 @@ from pydantic import (
 
 from alphamacro.constants import DISCLAIMER
 
-Category = Literal["MACRO", "CRYPTO_MARKET", "TECHNICAL", "FULL_RESEARCH"]
+Category = Literal[
+    "MACRO",
+    "CRYPTO_MARKET",
+    "TECHNICAL",
+    "FULL_RESEARCH",
+    "CONVERSATIONAL",
+]
 type CoinId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
 type Unit = Annotated[float, Field(ge=0.0, le=1.0)]
 
@@ -326,6 +332,7 @@ class AgentResult(BaseModel):
     observations: list[Observation] = Field(default_factory=list)
     cross_validations: list[CrossValidationReport] = Field(default_factory=list)
     confidence: ConfidenceReport | None = None
+    show_audit_footer: bool = True
 
     def __init__(
         self,
@@ -345,6 +352,7 @@ class AgentResult(BaseModel):
         observations: list[Observation] = _UNSET,
         cross_validations: list[CrossValidationReport] = _UNSET,
         confidence: ConfidenceReport | None = _UNSET,
+        show_audit_footer: bool = _UNSET,
         **data: Any,
     ) -> None:
         positional = {
@@ -364,6 +372,7 @@ class AgentResult(BaseModel):
             "observations": observations,
             "cross_validations": cross_validations,
             "confidence": confidence,
+            "show_audit_footer": show_audit_footer,
         }
         for key, val in positional.items():
             if val is not _UNSET:
@@ -376,6 +385,10 @@ class AgentResult(BaseModel):
 
     def render_markdown(self, include_header: bool = True) -> str:
         """Report body + data-quality notes + tool-verified sources + disclaimer."""
+        body = self.report.strip()
+        if not self.show_audit_footer:
+            return body
+
         parts: list[str] = []
         if include_header:
             parts += [
@@ -384,7 +397,7 @@ class AgentResult(BaseModel):
                 f"**Mode Riset:** {self.category}",
                 "",
             ]
-        parts.append(self.report.strip())
+        parts.append(body)
         if self.warnings:
             parts += ["", "## Catatan Kualitas Data"]
             parts += [f"- {w}" for w in self.warnings]

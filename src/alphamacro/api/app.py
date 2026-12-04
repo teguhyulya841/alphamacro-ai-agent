@@ -57,6 +57,16 @@ _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 _PLAIN_DISCLAIMER = DISCLAIMER.strip("*")
 
 
+def _supports_kwarg(fn: Any, kwarg: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kwarg in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
 class AnalyzeRequest(BaseModel):
     query: str = Field(min_length=1, max_length=5000, description="Pertanyaan riset.")
 
@@ -286,20 +296,20 @@ def create_app(
         async with semaphore:
             try:
                 arun = getattr(engine, "arun", None)
+                run_kwargs: dict[str, Any] = {
+                    "user_id": caller,
+                    "channel": "api",
+                    "request_id": request_id,
+                }
                 if inspect.iscoroutinefunction(arun):
-                    result = await arun(
-                        body.query,
-                        user_id=caller,
-                        channel="api",
-                        request_id=request_id,
-                    )
+                    if _supports_kwarg(arun, "allow_conversational"):
+                        run_kwargs["allow_conversational"] = False
+                    result = await arun(body.query, **run_kwargs)
                 else:
+                    if _supports_kwarg(engine.run, "allow_conversational"):
+                        run_kwargs["allow_conversational"] = False
                     result = await asyncio.to_thread(
-                        engine.run,
-                        body.query,
-                        user_id=caller,
-                        channel="api",
-                        request_id=request_id,
+                        engine.run, body.query, **run_kwargs
                     )
             except PolicyViolationError as exc:
                 raise _error(400, "policy_violation", str(exc), request_id) from exc
