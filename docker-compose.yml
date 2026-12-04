@@ -43,6 +43,8 @@ services:
       # (recommended behind a reverse proxy with HTTPS).
       - "127.0.0.1:8000:8000"
     volumes:
+      # Shared AUDIT_LOG_PATH across api workers and scheduler is safe via
+      # cross-process file locking in AuditLog.
       - ./logs:/app/logs
       - ./data:/app/data
     depends_on:
@@ -73,6 +75,7 @@ services:
       LOG_FORMAT: json
     command: ["python", "-m", "alphamacro.worker"]
     volumes:
+      # Shares ./logs with api; cross-process file locking keeps hash chain intact.
       - ./logs:/app/logs
       - ./data:/app/data
     depends_on:
