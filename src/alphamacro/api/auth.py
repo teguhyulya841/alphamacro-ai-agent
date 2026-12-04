@@ -40,7 +40,6 @@ def verify_key(provided: str | None, hashes: Mapping[str, str]) -> str | None:
 
 def keygen_main(argv: Sequence[str] | None = None) -> int:
 
-
     parser = argparse.ArgumentParser(
         prog="alphamacro-keygen", description="Create an API key."
     )

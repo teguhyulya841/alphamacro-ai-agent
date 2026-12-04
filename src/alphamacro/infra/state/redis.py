@@ -76,7 +76,7 @@ class RedisCacheStore:
 
     def __init__(
         self,
-        client: Redis| Any,
+        client: Redis | Any,
         clock: Clock,
         *,
         prefix: str = "amc:v1:",
@@ -144,7 +144,7 @@ class RedisRateLimiter:
 
     def __init__(
         self,
-        client: Redis| Any,
+        client: Redis | Any,
         clock: Clock,
         *,
         prefix: str = "amc:v1:",
@@ -176,9 +176,7 @@ class RedisRateLimiter:
             remaining = max(0, int(res[1]))
             oldest_epoch = float(res[2])
             retry_after = (
-                0.0
-                if allowed
-                else max(0.0, rule.window_s - (now_epoch - oldest_epoch))
+                0.0 if allowed else max(0.0, rule.window_s - (now_epoch - oldest_epoch))
             )
             return RateDecision(
                 allowed=allowed,
@@ -199,7 +197,7 @@ class RedisLockManager:
 
     def __init__(
         self,
-        client: Redis| Any,
+        client: Redis | Any,
         clock: Clock,
         *,
         prefix: str = "amc:v1:",

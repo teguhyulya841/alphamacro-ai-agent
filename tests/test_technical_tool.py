@@ -68,9 +68,9 @@ def test_tool_errors_are_returned_not_raised(
 
 
 def test_tool_swallows_unexpected_errors_without_leaking() -> None:
-    out = build_technical_tool(
-        _as_client(FakeClient(error=KeyError("secret")))
-    ).invoke({"coin_id": "bitcoin"})
+    out = build_technical_tool(_as_client(FakeClient(error=KeyError("secret")))).invoke(
+        {"coin_id": "bitcoin"}
+    )
     assert out.startswith("TOOL ERROR") and "secret" not in out
 
 

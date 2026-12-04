@@ -21,9 +21,7 @@ class FakeResponse:
     def raise_for_status(self) -> None:
         if self.status_code >= 400:
             raise requests.exceptions.HTTPError(
-                response=cast(
-                    "Response", SimpleNamespace(status_code=self.status_code)
-                )
+                response=cast("Response", SimpleNamespace(status_code=self.status_code))
             )
 
     def json(self) -> Any:
@@ -62,9 +60,7 @@ def test_coin_id_normalized() -> None:
 
 
 def test_success_and_cache() -> None:
-    client, calls = client_with(
-        [FakeResponse([{"id": "bitcoin", "current_price": 1}])]
-    )
+    client, calls = client_with([FakeResponse([{"id": "bitcoin", "current_price": 1}])])
     assert client.get_market_snapshot("bitcoin")["id"] == "bitcoin"
     assert client.get_market_snapshot("Bitcoin")["id"] == "bitcoin"
     assert len(calls) == 1  # second call served from cache
@@ -118,9 +114,7 @@ def test_daily_closes_parsed() -> None:
 
 
 def test_ohlc_parsed_and_validated() -> None:
-    client, _ = client_with(
-        [FakeResponse([[1, 1, 2, 0.5, 1.5], [2, 1.5, 2, 1, 1.8]])]
-    )
+    client, _ = client_with([FakeResponse([[1, 1, 2, 0.5, 1.5], [2, 1.5, 2, 1, 1.8]])])
     assert client.get_ohlc("bitcoin")[0] == [1.0, 1.0, 2.0, 0.5, 1.5]
     bad, _ = client_with([FakeResponse([[1, 2, 3]])])
     with pytest.raises(MarketDataError):

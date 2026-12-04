@@ -160,7 +160,6 @@ def test_concurrency_cap_returns_503():
     client, _ = make_client(concurrent=1)
     # Hold the only slot by running inside a blocked engine call.
 
-
     gate, entered = threading.Event(), threading.Event()
 
     class Blocking(FakeEngine):
