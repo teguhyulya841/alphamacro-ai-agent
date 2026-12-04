@@ -14,13 +14,15 @@ from alphamacro.api.auth import hash_key
 from alphamacro.clock import FrozenClock
 from alphamacro.config import ApiSettings, StateSettings
 from alphamacro.constants import DISCLAIMER
-from alphamacro.delivery.telegram import TelegramDeliveryClient
+from alphamacro.delivery.telegram import TelegramDeliveryClient, format_digest_message
 from alphamacro.infra.http import create_async_client
 from alphamacro.infra.state import build_state
 from alphamacro.models import (
     AgentResult,
     AlertOperator,
     AlertRule,
+    ConfidenceLevel,
+    ConfidenceReport,
     DigestSchedule,
     StateBackend,
 )
@@ -71,6 +73,23 @@ async def test_telegram_delivery_chunks_long_messages_and_redacts_token() -> Non
     finally:
         await tg_fail.aclose()
         await fail_http.aclose()
+
+
+def test_digest_header_separator_stands_on_own_line() -> None:
+    result = AgentResult(
+        query="ringkasan",
+        category="FULL_RESEARCH",
+        routing_reason="digest",
+        analysis_time="2026-11-24 09:00 WIB",
+        report="Isi laporan.",
+        tools_used=[],
+        request_id="digest-hdr",
+        model="gemini-2.5-flash",
+        confidence=ConfidenceReport(level=ConfidenceLevel.HIGH, score=0.95, reasons=[]),
+    )
+    rendered = format_digest_message(result)
+    lines = rendered.splitlines()
+    assert "━━━━━━━━━━━━━━━━━━━━" in lines
 
 
 async def test_scheduler_alerts_cooldown_and_digest_delivery() -> None:
@@ -157,6 +176,7 @@ async def test_scheduler_alerts_cooldown_and_digest_delivery() -> None:
         assert "ALPHA ALERT — BITCOIN" in telegram_messages[0]
         assert DISCLAIMER.strip("*") in telegram_messages[0]
         assert "ALPHA INTELLIGENCE BRIEF" in telegram_messages[1]
+        assert "━━━━━━━━━━━━━━━━━━━━" in telegram_messages[1].splitlines()
 
         # 2. Second tick 10 minutes later suppresses both due to cooldown & interval
         clock.advance(600.0)

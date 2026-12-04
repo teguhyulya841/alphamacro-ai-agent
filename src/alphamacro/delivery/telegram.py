@@ -3,245 +3,37 @@
 from __future__ import annotations
 
 import asyncio
-import html
 import logging
-import re
 from typing import Any
 
 import httpx
 
-from alphamacro.constants import DISCLAIMER, WIB
+from alphamacro.formatting import (
+    _strip_html_tags,
+    format_alert_message,
+    format_digest_message,
+    markdown_to_telegram_html,
+    split_telegram_message,
+)
 from alphamacro.infra.http import create_async_client
-from alphamacro.models import AgentResult, AlertEvent, DeliveryReceipt
+from alphamacro.models import DeliveryReceipt
 
 logger = logging.getLogger(__name__)
 
-_TELEGRAM_MAX_CHARS = 3800
-
-_SECTION_ICONS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"ringkasan|eksekutif|summary", re.I), "🧭"),
-    (re.compile(r"data pasar|market|harga|price", re.I), "💰"),
-    (re.compile(r"teknikal|indikator|technical", re.I), "📈"),
-    (re.compile(r"fundamental|makro|macro|sentimen", re.I), "🌐"),
-    (re.compile(r"skenario|scenario", re.I), "⚖️"),
-    (re.compile(r"risiko|risk", re.I), "⚠️"),
-    (re.compile(r"tindakan|action|strategi", re.I), "🎯"),
-    (re.compile(r"validasi|multi-venue|kepercayaan|confidence", re.I), "🛡️"),
-    (re.compile(r"sumber|source", re.I), "🔗"),
+__all__ = [
+    "TelegramDeliveryClient",
+    "_strip_html_tags",
+    "format_alert_message",
+    "format_digest_message",
+    "markdown_to_telegram_html",
+    "split_telegram_message",
 ]
-
-
-def _pick_section_icon(title: str) -> str:
-    for pattern, icon in _SECTION_ICONS:
-        if pattern.search(title):
-            return f"{icon} "
-    return "📌 "
-
-
-def _inline_md_to_html(text: str) -> str:
-    """Safely escape HTML entities and convert inline Markdown to Telegram HTML."""
-    stashed_links: list[tuple[str, str]] = []
-
-    def _stash_link(match: re.Match[str]) -> str:
-        label = html.escape(match.group(1), quote=False)
-        url = html.escape(match.group(2), quote=True)
-        token = f"\x00LINK{len(stashed_links)}\x00"
-        stashed_links.append((token, f'<a href="{url}">{label}</a>'))
-        return token
-
-    # 1. Stash markdown links [title](url) before escaping
-    working = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", _stash_link, text)
-
-    # 2. Escape remaining raw HTML characters
-    working = html.escape(working, quote=False)
-
-    # 3. Inline code `...`
-    working = re.sub(r"`([^`\n]+)`", r"<code>\1</code>", working)
-
-    # 4. Bold **...**
-    working = re.sub(r"\*\*([^\*\n]+?)\*\*", r"<b>\1</b>", working)
-
-    # 5. Italic *...* (single asterisk not adjacent to another asterisk)
-    working = re.sub(r"(?<!\*)\*([^\*\n]+?)\*(?!\*)", r"<i>\1</i>", working)
-
-    # 6. Restore links
-    for token, anchor in stashed_links:
-        working = working.replace(token, anchor)
-
-    return working
-
-
-def markdown_to_telegram_html(md_text: str) -> str:
-    """Convert raw LLM Markdown report into clean, chat-friendly Telegram HTML."""
-    out_lines: list[str] = []
-
-    for raw_line in md_text.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-
-        if not stripped:
-            if out_lines and out_lines[-1] != "":
-                out_lines.append("")
-            continue
-
-        if stripped in {"---", "***", "___"}:
-            out_lines.append("━━━━━━━━━━━━━━━━━━━━")
-            continue
-
-        # Top-level / H2 / H3 headings -> clean bold headers with icons
-        h1_match = re.match(r"^#\s+(.+)$", stripped)
-        if h1_match:
-            title = _inline_md_to_html(h1_match.group(1).strip())
-            out_lines.append(f"📊 <b>{title}</b>")
-            continue
-
-        h2_match = re.match(r"^##\s+(.+)$", stripped)
-        if h2_match:
-            raw_title = h2_match.group(1).strip()
-            icon = _pick_section_icon(raw_title)
-            title = _inline_md_to_html(raw_title)
-            if out_lines and out_lines[-1] != "":
-                out_lines.append("")
-            out_lines.append(f"{icon}<b>{title}</b>")
-            continue
-
-        h3_match = re.match(r"^###+\s+(.+)$", stripped)
-        if h3_match:
-            title = _inline_md_to_html(h3_match.group(1).strip())
-            if out_lines and out_lines[-1] != "":
-                out_lines.append("")
-            out_lines.append(f"▸ <b>{title}</b>")
-            continue
-
-        # Bullet lists (* item or - item) -> indented clean bullet dot
-        bullet_match = re.match(r"^(\s*)[*-]\s+(.+)$", line)
-        if bullet_match:
-            indent = "   " if len(bullet_match.group(1)) >= 2 else ""
-            content = _inline_md_to_html(bullet_match.group(2).strip())
-            out_lines.append(f"{indent}• {content}")
-            continue
-
-        # Blockquote > ...
-        quote_match = re.match(r"^>\s*(.+)$", stripped)
-        if quote_match:
-            content = _inline_md_to_html(quote_match.group(1).strip())
-            out_lines.append(f"<blockquote>{content}</blockquote>")
-            continue
-
-        out_lines.append(_inline_md_to_html(stripped))
-
-    return "\n".join(out_lines).strip()
-
-
-def _strip_html_tags(text: str) -> str:
-    """Fallback plain-text cleaner if Telegram rejects HTML markup."""
-    no_tags = re.sub(r"<[^>]+>", "", text)
-    return html.unescape(no_tags)
-
-
-def split_telegram_message(text: str, max_len: int = _TELEGRAM_MAX_CHARS) -> list[str]:
-    """Split long messages cleanly on paragraph/line boundaries.
-    Keeps each chunk under Telegram limits."""
-    cleaned = text.strip()
-    if not cleaned:
-        return []
-    if len(cleaned) <= max_len:
-        return [cleaned]
-
-    chunks: list[str] = []
-    remaining = cleaned
-    while len(remaining) > max_len:
-        split_at = remaining.rfind("\n\n", 0, max_len)
-        if split_at <= 0:
-            split_at = remaining.rfind("\n", 0, max_len)
-        if split_at <= 0:
-            split_at = remaining.rfind(" ", 0, max_len)
-        if split_at <= 0:
-            split_at = max_len
-        chunk = remaining[:split_at].strip()
-        if chunk:
-            chunks.append(chunk)
-        remaining = remaining[split_at:].strip()
-    if remaining:
-        chunks.append(remaining)
-    return chunks
-
-
-def format_alert_message(event: AlertEvent) -> str:
-    """Render an AlertEvent as clean, scannable Telegram HTML."""
-    ts_wib = event.triggered_at.astimezone(WIB).strftime("%d %b %Y, %H:%M WIB")
-    coin = html.escape(event.coin_id.upper())
-    rule = html.escape(event.rule_id)
-    op = html.escape(event.operator.value)
-    summary = html.escape(event.summary)
-    disclaimer_clean = html.escape(DISCLAIMER.strip("*"))
-
-    lines = [
-        f"🚨 <b>ALPHA ALERT — {coin}</b>",
-        f"🕒 <i>{ts_wib}</i>",
-        "",
-        f"• <b>Rule:</b> <code>{rule}</code> (<code>{op}</code>)",
-        f"• <b>Status:</b> {summary}",
-    ]
-    if event.cross_validation is not None and event.cross_validation.quotes:
-        cv = event.cross_validation
-        badge = "✅ KONSISTEN" if cv.is_consistent else "⚠️ DIVERGEN"
-        lines.append(
-            f"• <b>Multi-Venue:</b> {badge} | Konsensus "
-            f"<code>${cv.consensus_price_usd:,.2f}</code> "
-            f"(Spread {cv.max_spread_pct:.2f}%)"
-        )
-    lines.extend(["", "━━━━━━━━━━━━━━━━━━━━", f"<i>{disclaimer_clean}</i>"])
-    return "\n".join(lines)
-
-
-def format_digest_message(result: AgentResult) -> str:
-    """Render an AgentResult digest report as aesthetic Telegram HTML."""
-    disclaimer_clean = html.escape(DISCLAIMER.strip("*"))
-    conf_badge = ""
-    if result.confidence is not None:
-        lvl = result.confidence.level.value
-        emoji = {"HIGH": "🟢", "MEDIUM": "🟡", "LOW": "🔴"}.get(lvl, "⚪")
-        conf_badge = (
-            f" | {emoji} Confidence: <b>{lvl}</b> ({result.confidence.score:.0%})"
-        )
-
-    header = [
-        "📊 <b>ALPHA INTELLIGENCE BRIEF</b>",
-        f"🕒 <i>{html.escape(result.analysis_time)}</i> • Mode: "
-        f"<code>{html.escape(result.category)}</code>{conf_badge}"
-        "━━━━━━━━━━━━━━━━━━━━",
-        "",
-    ]
-
-    body_html = markdown_to_telegram_html(result.report.strip())
-
-    footer: list[str] = ["", "━━━━━━━━━━━━━━━━━━━━"]
-    if result.cross_validations:
-        for cv in result.cross_validations:
-            badge = "✅" if cv.is_consistent else "⚠️"
-            footer.append(
-                f"🛡️ <b>Validasi {html.escape(cv.coin_id.upper())}:</b> {badge} "
-                f"Konsensus <code>${cv.consensus_price_usd:,.2f}</code> "
-                f"(Spread {cv.max_spread_pct:.2f}%)"
-            )
-    if result.sources:
-        top_sources = result.sources[:4]
-        links = " • ".join(
-            f'<a href="{html.escape(s.url, quote=True)}">'
-            f"{html.escape(s.title[:38])}</a>"
-            for s in top_sources
-        )
-        footer.append(f"🔗 <b>Sumber:</b> {links}")
-
-    footer.extend(["", f"<i>{disclaimer_clean}</i>"])
-    return "\n".join(header) + body_html + "\n".join(footer)
 
 
 class TelegramDeliveryClient:
     """Async Telegram Bot API client that never leaks the bot token in errors."""
 
-    BASE_URL = "https://api.telegram.org"
+    BASE_URL = "[https://api.telegram.org](https://api.telegram.org)"
 
     def __init__(
         self,
