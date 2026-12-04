@@ -3,10 +3,12 @@
 Runs without network access.
 """
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
+import alphamacro.engine as engine_mod
 from alphamacro.audit import AuditLog
 from alphamacro.config import ApiSettings, Settings
 from alphamacro.engine import AlphaMacroEngine
@@ -15,7 +17,7 @@ from alphamacro.exceptions import (
     ConfigurationError,
     PolicyViolationError,
 )
-from alphamacro.models import RouteQuery
+from alphamacro.models import ConfidenceLevel, RouteQuery
 
 from .conftest import make_message as msg
 
@@ -55,6 +57,7 @@ def test_grounded_report_scores_high_and_has_no_flags(settings):
         ],
     )
     result = engine.run("harga btc")
+    assert result.grounding is not None
     assert result.grounding.score == 1.0
     assert result.compliance_flags == [] and result.warnings == []
     assert "Verifikasi Numerik" in result.render_markdown()
@@ -69,10 +72,49 @@ def test_fabricated_numbers_trigger_warning_and_are_listed(settings):
         ],
     )
     result = engine.run("harga btc")
+    assert result.grounding is not None
     assert result.grounding.score < settings.grounding_min_score
     assert any("tidak dapat diverifikasi" in w for w in result.warnings)
     assert "$150,000" in result.grounding.ungrounded
     assert any("Target harga" in f for f in result.compliance_flags)
+
+
+def test_verification_error_degrades_gracefully_without_dropping_report(
+    settings, tmp_path, monkeypatch
+):
+    def boom(*_args, **_kwargs):
+        raise ValueError("malformed numeric token")
+
+    monkeypatch.setattr(engine_mod, "verify_numeric_grounding", boom)
+    log = AuditLog(tmp_path / "audit.jsonl", salt="salt-value-123")
+    engine, _ = engine_with(
+        settings,
+        [
+            msg("tool", MARKET_OUTPUT, "get_crypto_market_data"),
+            msg("ai", "BTC di $98,512.34 dengan target $150,000."),
+        ],
+        audit=log,
+    )
+    result = engine.run("harga btc", request_id="req-degrade")
+    assert "BTC di $98,512.34" in result.report
+    assert result.grounding is None
+    assert result.confidence is not None
+    assert result.confidence.level == ConfidenceLevel.LOW
+    assert result.confidence.score == 0.25
+    assert any("Verifikasi numerik otomatis" in w for w in result.warnings)
+    assert any(
+        "Verifikasi otomatis tidak tersedia" in r for r in result.confidence.reasons
+    )
+    # Output compliance scanning still executes independently
+    assert any("Target harga" in f for f in result.compliance_flags)
+
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(records) == 1
+    assert records[0]["status"] == "ok"
+    assert records[0]["verification_failed"] is True
 
 
 def test_secret_in_query_never_reaches_the_agent(settings):
@@ -107,10 +149,7 @@ def test_audit_trail_records_ok_blocked_and_error(settings, tmp_path):
     with pytest.raises(AgentExecutionError):
         broken.run("harga btc")
 
-    lines = [
-        __import__("json").loads(x)
-        for x in (tmp_path / "audit.jsonl").read_text().splitlines()
-    ]
+    lines = [json.loads(x) for x in (tmp_path / "audit.jsonl").read_text().splitlines()]
     assert [r["status"] for r in lines] == ["ok", "blocked", "error"]
     ok, blocked, _ = lines
     assert ok["request_id"] == "req-ok" and ok["channel"] == "telegram"
@@ -126,9 +165,7 @@ def test_audit_can_store_redacted_query_text_when_enabled(settings, tmp_path):
     log = AuditLog(tmp_path / "a.jsonl", salt="salt-value-123", store_query_text=True)
     engine, _ = engine_with(settings, [msg("ai", "ok")], audit=log)
     engine.run("kontak a@b.com tentang btc")
-    record = __import__("json").loads(
-        (tmp_path / "a.jsonl").read_text().splitlines()[0]
-    )
+    record = json.loads((tmp_path / "a.jsonl").read_text().splitlines()[0])
     assert "[EMAIL]" in record["query"] and "a@b.com" not in record["query"]
 
 

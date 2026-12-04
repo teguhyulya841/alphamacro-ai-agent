@@ -1,4 +1,4 @@
-"""Orchestration: guard -> router -> research agent -> verification -> audit."""
+"""Orchestration: guard -> router -> fast path / research agent -> verification."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from alphamacro.audit import AuditLog, sha256_text
 from alphamacro.clock import SystemClock
 from alphamacro.compliance import scan_input, scan_output
 from alphamacro.config import Settings, StateSettings
-from alphamacro.constants import WIB
+from alphamacro.constants import DEFAULT_CATEGORY, WIB
 from alphamacro.exceptions import (
     AgentExecutionError,
     InvalidQueryError,
@@ -38,6 +38,8 @@ from alphamacro.infra.sync_bridge import LoopThread
 from alphamacro.models import (
     AgentResult,
     CacheClass,
+    ConfidenceLevel,
+    ConfidenceReport,
     FreshnessPolicy,
     RouteQuery,
     StateBackend,
@@ -51,8 +53,8 @@ from alphamacro.parsing import (
     sanitize_query,
 )
 from alphamacro.ports import Clock
-from alphamacro.prompts import build_system_prompt
-from alphamacro.router import IntentRouter
+from alphamacro.prompts import CONVERSATIONAL_PROMPT, build_system_prompt
+from alphamacro.router import IntentRouter, has_research_signal
 from alphamacro.tools import (
     AsyncCoinGeckoClient,
     build_async_market_data_tool,
@@ -63,15 +65,41 @@ from alphamacro.tools.venues import MultiVenueValidator
 logger = logging.getLogger(__name__)
 
 AgentFactory = Callable[[str, str], Any]
+RouteCallback = Callable[[RouteQuery], None]
+
+_CONVERSATIONAL_STATIC_FALLBACK = (
+    "Halo! Saya Alpha Intelligence Mentor. Saat ini koneksi ke layanan "
+    "percakapan sedang sibuk, namun Anda dapat langsung mengirim pertanyaan "
+    "riset makroekonomi atau aset kripto (misalnya: "
+    '"Analisis harga dan indikator BTC hari ini").'
+)
+
+
+def _extract_chat_text(response: Any) -> str:
+    """Extract plain text from a LangChain AIMessage or string response."""
+    if isinstance(response, str):
+        return response.strip()
+    content = getattr(response, "content", response)
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") == "text":
+                parts.append(str(item.get("text", "")))
+        return "\n".join(p for p in parts if p).strip()
+    return str(content).strip() if content is not None else ""
 
 
 class AlphaMacroEngine:
     """Async-first orchestration engine with a thread-safe sync bridge for CLI/bot.
 
     Pipeline per request:
-        input guard (secrets blocked, PII redacted) -> intent router -> async tool agent
-        (retry + model fallback) -> provenance & multi-venue validation + grounding
-        + confidence -> audit.
+        input guard (secrets blocked, PII redacted) -> intent router ->
+        conversational fast path OR async tool agent (retry + model fallback) ->
+        provenance & multi-venue validation + grounding + confidence -> audit.
     """
 
     def __init__(
@@ -109,6 +137,17 @@ class AlphaMacroEngine:
                 settings.gemini_model,
                 timeout=settings.agent_llm_timeout,
                 max_retries=settings.llm_max_retries,
+            )
+        )
+
+        # Conversational LLM: fast timeout for chat replies without tools.
+        self.conversational_llm: Any = (
+            self.llm
+            if llm_injected
+            else self._make_llm(
+                settings.gemini_model,
+                timeout=settings.conversational_llm_timeout,
+                max_retries=1,
             )
         )
 
@@ -271,6 +310,8 @@ class AlphaMacroEngine:
         user_id: int | str | None = None,
         channel: str = "cli",
         request_id: str | None = None,
+        on_route: RouteCallback | None = None,
+        allow_conversational: bool = True,
     ) -> AgentResult:
         """Synchronous entry point delegating to the background asyncio loop."""
         return self._get_loop_thread().run(
@@ -279,6 +320,8 @@ class AlphaMacroEngine:
                 user_id=user_id,
                 channel=channel,
                 request_id=request_id,
+                on_route=on_route,
+                allow_conversational=allow_conversational,
             )
         )
 
@@ -289,8 +332,10 @@ class AlphaMacroEngine:
         user_id: int | str | None = None,
         channel: str = "cli",
         request_id: str | None = None,
+        on_route: RouteCallback | None = None,
+        allow_conversational: bool = True,
     ) -> AgentResult:
-        """Run the full research pipeline asynchronously."""
+        """Run the full research pipeline or conversational fast path asynchronously."""
         request_id = request_id or uuid.uuid4().hex[:12]
         started = time.perf_counter()
         event: dict[str, Any] = {
@@ -303,7 +348,14 @@ class AlphaMacroEngine:
         if user_id is not None and self.audit is not None:
             event["user"] = self.audit.pseudonymize(user_id)
         try:
-            result = await self._arun(query, request_id, started, event)
+            result = await self._arun(
+                query,
+                request_id,
+                started,
+                event,
+                on_route=on_route,
+                allow_conversational=allow_conversational,
+            )
             event["status"] = "ok"
             return result  # noqa: TRY300
         except PolicyViolationError as exc:
@@ -335,6 +387,12 @@ class AlphaMacroEngine:
             return await aclassify(query)
         return await asyncio.to_thread(self.router.classify, query)
 
+    async def _invoke_llm(self, llm: Any, messages: list[tuple[str, str]]) -> Any:
+        ainvoke = getattr(llm, "ainvoke", None)
+        if inspect.iscoroutinefunction(ainvoke):
+            return await ainvoke(messages)
+        return await asyncio.to_thread(llm.invoke, messages)
+
     async def _invoke_agent(self, agent: Any, query: str) -> Any:
         payload = {"messages": [{"role": "user", "content": query}]}
         config = {"recursion_limit": self.settings.recursion_limit}
@@ -342,6 +400,90 @@ class AlphaMacroEngine:
         if inspect.iscoroutinefunction(ainvoke):
             return await ainvoke(payload, config=config)
         return await asyncio.to_thread(agent.invoke, payload, config=config)
+
+    async def _arun_conversational(
+        self,
+        query: str,
+        route: RouteQuery,
+        now: str,
+        request_id: str,
+        started: float,
+        event: dict[str, Any],
+        scan_flags: Sequence[str],
+    ) -> AgentResult:
+        """Fast conversational reply without tools, grounding, or audit footer."""
+        max_attempts = max(1, self.settings.conversational_max_attempts)
+        timeout_s = float(self.settings.conversational_llm_timeout)
+        messages = [("system", CONVERSATIONAL_PROMPT), ("human", query)]
+        reply = ""
+
+        for attempt in range(1, max_attempts + 1):
+            use_fallback = (
+                attempt == max_attempts
+                and attempt > 1
+                and self.fallback_llm is not None
+            )
+            target_llm = self.fallback_llm if use_fallback else self.conversational_llm
+            try:
+                if use_fallback:
+                    event["fallback_used"] = True
+                raw = await asyncio.wait_for(
+                    self._invoke_llm(target_llm, messages),
+                    timeout=timeout_s,
+                )
+                reply = _extract_chat_text(raw)
+                if reply:
+                    break
+            except Exception as exc:
+                event["agent_attempts"] = attempt
+                logger.warning(
+                    "Conversational LLM error (attempt %d/%d) request_id=%s: %s",
+                    attempt,
+                    max_attempts,
+                    request_id,
+                    type(exc).__name__,
+                )
+                if not is_transient_error(exc) or attempt == max_attempts:
+                    break
+                await asyncio.sleep(min(0.5 * attempt, 2.0))
+
+        if not reply:
+            reply = _CONVERSATIONAL_STATIC_FALLBACK
+            event["conversational_fallback_static"] = True
+
+        compliance_flags = [*scan_flags, *scan_output(reply)]
+        latency = time.perf_counter() - started
+        event.update(
+            fast_path=True,
+            tools=[],
+            source_urls=[],
+            compliance_flags=len(compliance_flags),
+            warnings=0,
+        )
+        logger.info(
+            "Conversational reply in %.2fs | request_id=%s",
+            latency,
+            request_id,
+        )
+        return AgentResult(
+            query=query,
+            category="CONVERSATIONAL",
+            routing_reason=route.reasoning,
+            analysis_time=now,
+            report=reply,
+            tools_used=[],
+            sources=[],
+            warnings=[],
+            latency_seconds=round(latency, 2),
+            request_id=request_id,
+            model=self.settings.gemini_model,
+            grounding=None,
+            compliance_flags=compliance_flags,
+            observations=[],
+            cross_validations=[],
+            confidence=None,
+            show_audit_footer=False,
+        )
 
     async def _run_agent_resilient(
         self,
@@ -428,7 +570,14 @@ class AlphaMacroEngine:
         ) from last_exc
 
     async def _arun(
-        self, query: str, request_id: str, started: float, event: dict[str, Any]
+        self,
+        query: str,
+        request_id: str,
+        started: float,
+        event: dict[str, Any],
+        *,
+        on_route: RouteCallback | None = None,
+        allow_conversational: bool = True,
     ) -> AgentResult:
         query = sanitize_query(query, self.settings.max_query_chars)
 
@@ -439,9 +588,39 @@ class AlphaMacroEngine:
             event["query"] = query
 
         route = await self._classify_route(query)
+
+        if route.category == "CONVERSATIONAL":
+            if not (allow_conversational and self.settings.conversational_enabled):
+                route = RouteQuery(
+                    category=DEFAULT_CATEGORY,  # type: ignore[arg-type]
+                    reasoning="Mode percakapan cepat dinonaktifkan untuk jalur ini.",
+                )
+            elif has_research_signal(query):
+                route = RouteQuery(
+                    category=DEFAULT_CATEGORY,  # type: ignore[arg-type]
+                    reasoning=(
+                        "Pengaman pasca-router: kueri mengandung sinyal aset "
+                        "atau data pasar."
+                    ),
+                )
+
         event["category"] = route.category
+        if on_route is not None:
+            await asyncio.to_thread(on_route, route)
+
         now_dt = self.clock.now()
         now = now_dt.astimezone(WIB).strftime("%Y-%m-%d %H:%M WIB")
+
+        if route.category == "CONVERSATIONAL":
+            return await self._arun_conversational(
+                query,
+                route,
+                now,
+                request_id,
+                started,
+                event,
+                scan.flags,
+            )
 
         logger.info("Running agent (mode=%s) request_id=%s", route.category, request_id)
         response = await self._run_agent_resilient(
@@ -453,21 +632,21 @@ class AlphaMacroEngine:
         if not report:
             raise AgentExecutionError("Agent tidak menghasilkan jawaban.")
 
-        try:
-            tools_used, sources = inspect_tool_activity(messages)
-            observations = collect_observations(messages, now=now_dt)
-            cross_validations = [
-                obs.cross_validation
-                for obs in observations
-                if obs.cross_validation is not None
-            ]
-            cv_warnings = [w for cv in cross_validations for w in cv.warnings]
-            warnings = [
-                *build_quality_warnings(route.category, tools_used),
-                *build_staleness_warnings(observations),
-                *cv_warnings,
-            ]
+        tools_used, sources = inspect_tool_activity(messages)
+        observations = collect_observations(messages, now=now_dt)
+        cross_validations = [
+            obs.cross_validation
+            for obs in observations
+            if obs.cross_validation is not None
+        ]
+        cv_warnings = [w for cv in cross_validations for w in cv.warnings]
+        warnings = [
+            *build_quality_warnings(route.category, tools_used),
+            *build_staleness_warnings(observations),
+            *cv_warnings,
+        ]
 
+        try:
             grounding = verify_numeric_grounding(
                 report,
                 collect_tool_outputs(messages),
@@ -479,8 +658,9 @@ class AlphaMacroEngine:
             ):
                 warnings.append(
                     f"Hanya {grounding.verified} dari {grounding.total} angka dalam "
-                    f"laporan yang cocok dengan data tool (skor {grounding.score:.0%}); "  # noqa: E501
-                    "sisanya tidak dapat diverifikasi dan sebaiknya dicek ulang."
+                    f"laporan yang cocok dengan data tool "
+                    f"(skor {grounding.score:.0%}); sisanya tidak dapat "
+                    "diverifikasi dan sebaiknya dicek ulang."
                 )
             confidence = assess_confidence(
                 grounding=grounding,
@@ -488,15 +668,33 @@ class AlphaMacroEngine:
                 cross_validations=cross_validations,
                 grounding_min_score=self.settings.grounding_min_score,
             )
-            compliance_flags = [*scan.flags, *scan_output(report)]
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError):
             logger.exception(
-                "Post-processing failed request_id=%s",
+                "Numeric verification degraded request_id=%s",
                 request_id,
             )
-            raise AgentExecutionError(
-                "Gagal memverifikasi output laporan dari agent."
-            ) from exc
+            grounding = None
+            event["verification_failed"] = True
+            warnings.append(
+                "Verifikasi numerik otomatis mengalami kendala teknis; "
+                "harap periksa angka pada sumber primer."
+            )
+            confidence = ConfidenceReport(
+                level=ConfidenceLevel.LOW,
+                score=0.25,
+                grounding_score=None,
+                observation_count=len(observations),
+                stale_observations=sum(
+                    1 for obs in observations if obs.freshness.value != "fresh"
+                ),
+                max_age_s=max((obs.age_s for obs in observations), default=0.0),
+                reasons=[
+                    "Verifikasi otomatis tidak tersedia; lakukan pengecekan "
+                    "manual terhadap sumber."
+                ],
+            )
+
+        compliance_flags = [*scan.flags, *scan_output(report)]
 
         for warning in warnings:
             logger.warning(warning)
@@ -506,15 +704,17 @@ class AlphaMacroEngine:
             latency,
             tools_used,
             len(sources),
-            "n/a" if grounding.score is None else f"{grounding.score:.0%}",
+            "n/a"
+            if grounding is None or grounding.score is None
+            else (f"{grounding.score:.0%}"),
             confidence.level.value,
         )
 
         event.update(
             tools=tools_used,
             source_urls=[s.url for s in sources[:10]],
-            grounding_score=grounding.score,
-            grounding_total=grounding.total,
+            grounding_score=grounding.score if grounding is not None else None,
+            grounding_total=grounding.total if grounding is not None else 0,
             confidence_level=confidence.level.value,
             confidence_score=confidence.score,
             stale_observations=confidence.stale_observations,
@@ -540,4 +740,5 @@ class AlphaMacroEngine:
             observations=observations,
             cross_validations=cross_validations,
             confidence=confidence,
+            show_audit_footer=True,
         )
