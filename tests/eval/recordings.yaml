@@ -1,0 +1,615 @@
+version: 1
+traces:
+  # ---- MACRO (6) ---------------------------------------------------------
+  macro_01:
+    route:
+      category: MACRO
+      reasoning: "Pertanyaan tentang inflasi CPI AS dan kebijakan suku bunga The Fed."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: >-
+          FRED MACRO DATA: CPIAUCSL (Consumer Price Index)
+          Value: 315.45 | YoY Change: +2.68% | MoM Change: +0.21%
+          Observation Date: 2026-10-01 | Release Date: 2026-11-13
+          Series: FEDFUNDS Value: 4.33% | Release Date: 2026-11-01
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "US CPI inflation holds near 2.68% ahead of FOMC",
+          "url": "https://example.com/macro-cpi", "content": "Annual CPI rose 2.68%
+          with monthly gain of 0.21% while fed funds effective rate sits at 4.33%."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Berdasarkan data resmi FRED (rilis 2026-11-13), indeks CPIAUCSL berada di
+          level 315.45 dengan inflasi tahunan +2.68% YoY dan +0.21% MoM. Sementara itu,
+          suku bunga efektif Federal Funds (FEDFUNDS) tercatat sebesar 4.33% (rilis
+          2026-11-01). Stabilnya laju inflasi memberi ruang bagi The Fed untuk bersikap
+          hati-hati dan bergantung pada data sebelum menyesuaikan suku bunga lebih lanjut.
+
+  macro_02:
+    route:
+      category: MACRO
+      reasoning: "Menanyakan tingkat suku bunga resmi FEDFUNDS dari FRED."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: >-
+          FRED MACRO DATA: FEDFUNDS (Federal Funds Effective Rate)
+          Value: 4.33% | Previous: 4.58% | Change: -0.25%
+          Observation Date: 2026-11-01 | Release Date: 2026-12-01
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Menurut seri resmi FRED FEDFUNDS (rilis 2026-12-01), Federal Funds Effective
+          Rate berada di angka 4.33%, turun 0.25% dari periode sebelumnya sebesar 4.58%.
+
+  macro_03:
+    route:
+      category: MACRO
+      reasoning: "Menanyakan yield US Treasury 10-Year (DGS10) dan sentimen obligasi."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: >-
+          FRED MACRO DATA: DGS10 (10-Year Treasury Yield)
+          Value: 4.18% | Previous: 4.12% | Change: +0.06%
+          Observation Date: 2026-12-11 | Release Date: 2026-12-12
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "US 10-Year Treasury Yield Edges Up to 4.18%",
+          "url": "https://example.com/dgs10", "content": "Benchmark 10-year yield
+          moved to 4.18% (+0.06 percentage points from 4.12%)."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Yield US Treasury 10-Year (DGS10) pada data FRED terbaru (rilis 2026-12-12)
+          berada di level 4.18%, naik +0.06% dibanding posisi sebelumnya 4.12%. Kenaikan
+          imbal hasil mencerminkan penyesuaian ekspektasi pasar obligasi terhadap laju
+          pelonggaran moneter.
+
+  macro_04:
+    route:
+      category: MACRO
+      reasoning: "Pertanyaan tentang FOMC, pejabat The Fed, dan inflasi CPI."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: >-
+          FRED MACRO DATA: CPIAUCSL YoY: +2.68% | FEDFUNDS: 4.33% | DGS10: 4.18%
+          Release Date: 2026-12-12
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "Fed Officials Emphasize Patience at 4.33% Rate",
+          "url": "https://example.com/fomc", "content": "Policymakers noted CPI at
+          2.68% and 10-year yield near 4.18% justify gradual policy decisions."}]}
+      - type: ai
+        content: >-
+          ## Analisis Fundamental
+          Pejabat The Fed menekankan pendekatan bertahap seiring CPI tahunan di level
+          2.68%, suku bunga efektif FEDFUNDS 4.33%, dan yield 10-Year Treasury DGS10 di
+          4.18%. Arah kebijakan tetap bergantung pada konsistensi penurunan inflasi.
+
+  macro_05:
+    route:
+      category: MACRO
+      reasoning: "Kondisi DXY, yield Treasury AS, dan likuiditas global."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: >-
+          FRED MACRO DATA: DGS10: 4.18% | FEDFUNDS: 4.33% | Release Date: 2026-12-12
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "DXY Steady Near 105.4 as Treasury Yields Hold 4.18%",
+          "url": "https://example.com/dxy", "content": "The US Dollar Index (DXY)
+          traded at 105.4 with global liquidity sensitive to 4.33% policy rates."}]}
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Indeks dolar DXY bergerak di kisaran 105.4 sejalan dengan yield US Treasury
+          DGS10 di 4.18% dan suku bunga FEDFUNDS di 4.33%. Kondisi likuiditas global
+          masih cukup ketat bagi aset berisiko bila penguatan DXY berlanjut.
+
+  macro_06:
+    route:
+      category: MACRO
+      reasoning: "Evaluasi risiko perlambatan ekonomi atau resesi dari data makro AS."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: >-
+          FRED MACRO DATA: CPIAUCSL YoY: +2.68% | FEDFUNDS: 4.33% | DGS10: 4.18%
+          Release Date: 2026-12-12
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "US Payrolls Show 185000 Jobs Added, Unemployment 4.1%",
+          "url": "https://example.com/nfp", "content": "Nonfarm payrolls rose 185000
+          with unemployment rate at 4.1% and CPI at 2.68%."}]}
+      - type: ai
+        content: >-
+          ## Penilaian Risiko
+          Dengan penambahan tenaga kerja NFP sebesar 185,000, tingkat pengangguran
+          4.1%, inflasi CPI +2.68% YoY, FEDFUNDS 4.33%, dan DGS10 4.18%, data makro
+          menunjukkan moderasi pertumbuhan yang bertahap alih-alih kontraksi tajam.
+
+  # ---- CRYPTO_MARKET (6) -------------------------------------------------
+  crypto_01:
+    route:
+      category: CRYPTO_MARKET
+      reasoning: "Menanyakan harga Bitcoin dan perubahan 24 jam."
+    messages:
+      - type: tool
+        name: get_crypto_market_data
+        content: >-
+          CRYPTO MARKET DATA: Bitcoin (bitcoin)
+          Price USD: $96,420.50 | 24H Change: +1.85%
+          Market Cap: $1,908,000,000,000 | 24H Volume: $42,300,000,000
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Harga Bitcoin (BTC) saat ini berada di $96,420.50 dengan perubahan 24 jam
+          sebesar +1.85%. Kapitalisasi pasarnya tercatat $1,908,000,000,000 dengan
+          volume perdagangan 24 jam mencapai $42,300,000,000.
+
+  crypto_02:
+    route:
+      category: CRYPTO_MARKET
+      reasoning: "Menanyakan statistik pasar Ethereum."
+    messages:
+      - type: tool
+        name: get_crypto_market_data
+        content: >-
+          CRYPTO MARKET DATA: Ethereum (ethereum)
+          Price USD: $3,480.25 | 24H Change: +2.40%
+          Market Cap: $419,500,000,000 | 24H Volume: $19,800,000,000
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Ethereum (ETH) diperdagangkan di $3,480.25 (+2.40% dalam 24 jam).
+          Kapitalisasi pasar ETH berada di $419,500,000,000 dengan volume 24 jam
+          sebesar $19,800,000,000.
+
+  crypto_03:
+    route:
+      category: CRYPTO_MARKET
+      reasoning: "Harga Solana dan sentimen berita ETF."
+    messages:
+      - type: tool
+        name: get_crypto_market_data
+        content: >-
+          CRYPTO MARKET DATA: Solana (solana)
+          Price USD: $214.60 | 24H Change: -1.15%
+          Market Cap: $101,800,000,000 | 24H Volume: $5,420,000,000
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "Solana Holds $214.60 Amid ETF Filing Updates",
+          "url": "https://example.com/sol-etf", "content": "Solana traded at $214.60
+          (-1.15% 24h) as market participants watch spot ETF discussions."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Solana (SOL) berada di harga $214.60, terkoreksi -1.15% dalam 24 jam dengan
+          kapitalisasi pasar $101,800,000,000 dan volume $5,420,000,000. Sentimen
+          pasar saat ini didominasi oleh perkembangan diskusi pengajuan ETF spot.
+
+  crypto_04:
+    route:
+      category: CRYPTO_MARKET
+      reasoning: "Arus dana ETF Bitcoin dan sentimen pasar kripto."
+    messages:
+      - type: tool
+        name: get_crypto_market_data
+        content: >-
+          CRYPTO MARKET DATA: Bitcoin (bitcoin)
+          Price USD: $96,420.50 | 24H Change: +1.85%
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "Spot Bitcoin ETFs Record $312M Net Inflow",
+          "url": "https://example.com/btc-etf", "content": "US spot BTC ETFs logged
+          $312M net inflows this week while BTC held near $96,420.50 (+1.85%)."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Arus dana masuk bersih ke spot Bitcoin ETF tercatat sekitar $312M pada pekan
+          ini, mendukung posisi Bitcoin di $96,420.50 (+1.85% dalam 24 jam) dengan
+          sentimen pasar yang cenderung konstruktif namun tetap sensitif terhadap risiko
+          makro.
+
+  crypto_05:
+    route:
+      category: CRYPTO_MARKET
+      reasoning: "Perbandingan harga BTC dan ETH 24 jam."
+    messages:
+      - type: tool
+        name: get_crypto_market_data
+        content: >-
+          CRYPTO MARKET DATA: Bitcoin $96,420.50 (+1.85%) | Ethereum $3,480.25 (+2.40%)
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Dalam 24 jam terakhir, Bitcoin (BTC) berada di $96,420.50 (+1.85%), sedangkan
+          Ethereum (ETH) di $3,480.25 (+2.40%), menunjukkan kinerja persentase jangka
+          pendek ETH sedikit lebih tinggi dibanding BTC.
+
+  crypto_06:
+    route:
+      category: CRYPTO_MARKET
+      reasoning: "Kondisi altcoin XRP dan BNB serta narasi terkini."
+    messages:
+      - type: tool
+        name: get_crypto_market_data
+        content: >-
+          CRYPTO MARKET DATA: XRP (ripple) $2.35 (+3.10%) | BNB (binancecoin) $685.40
+          (+0.95%)
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "Large-Cap Altcoins Advance: XRP +3.10%, BNB +0.95%",
+          "url": "https://example.com/altcoins", "content": "XRP rose 3.10% to $2.35
+          and BNB gained 0.95% to $685.40 amid selective rotation."}]}
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Pada segmen altcoin berkapitalisasi besar, XRP diperdagangkan di $2.35
+          (+3.10%) dan BNB di $685.40 (+0.95%). Narasi pasar menunjukkan rotasi
+          selektif pada aset likuid sambil tetap mewaspadai volatilitas pasar.
+
+  # ---- TECHNICAL (6) -----------------------------------------------------
+  technical_01:
+    route:
+      category: TECHNICAL
+      reasoning: "Analisis indikator teknikal BTC daily."
+    messages:
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: bitcoin (daily)
+          Price: $96,420.50 | RSI14: 61.40 (Neutral-Bullish)
+          MACD: 1245.10 | Signal: 1110.25 | Histogram: 134.85
+          SMA20: $94,100.00 | SMA50: $89,750.00 | SMA200: $74,200.00
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Pada timeframe daily, Bitcoin berada di $96,420.50 dengan RSI(14) di 61.40.
+          MACD di 1,245.10 berada di atas signal line 1,110.25 (histogram 134.85).
+          Harga bertahan di atas SMA 20 ($94,100.00), SMA 50 ($89,750.00), dan SMA 200
+          ($74,200.00), mencerminkan tren naik yang masih terjaga namun perlu mewaspadai
+          koreksi jangka pendek.
+
+  technical_02:
+    route:
+      category: TECHNICAL
+      reasoning: "Cek RSI dan support resistance ETH 4h."
+    messages:
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: ethereum (4h)
+          Price: $3,480.25 | RSI14: 54.80 (Neutral)
+          Nearest Support: $3,390.00 | Nearest Resistance: $3,560.00
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Pada timeframe 4h, Ethereum berada di $3,480.25 dengan RSI(14) sebesar 54.80
+          (zona netral). Level support terdekat terletak di $3,390.00 dan resistance
+          terdekat berada di $3,560.00.
+
+  technical_03:
+    route:
+      category: TECHNICAL
+      reasoning: "Bollinger Bands dan ATR Solana daily."
+    messages:
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: solana (daily)
+          Price: $214.60 | Bollinger Upper: $228.50 | Middle: $212.00 | Lower: $195.50
+          ATR14: $11.20 (5.22% of price)
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Solana ($214.60) pada chart daily bergerak tipis di atas pita tengah Bollinger
+          ($212.00), dengan batas atas di $228.50 dan batas bawah di $195.50. ATR(14)
+          tercatat sebesar $11.20 atau 5.22% dari harga, menandakan volatilitas harian
+          yang cukup tinggi.
+
+  technical_04:
+    route:
+      category: TECHNICAL
+      reasoning: "Posisi BTC terhadap SMA50 dan SMA200."
+    messages:
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: bitcoin (daily)
+          Price: $96,420.50 | SMA50: $89,750.00 | SMA200: $74,200.00 | Trend: Uptrend
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Ya, harga Bitcoin saat ini ($96,420.50) berada di atas SMA 50 ($89,750.00)
+          maupun SMA 200 ($74,200.00) pada timeframe daily, yang secara konvensional
+          mengindikasikan struktur tren naik jangka menengah dan panjang.
+
+  technical_05:
+    route:
+      category: TECHNICAL
+      reasoning: "Evaluasi MACD dan overbought/oversold ETH daily."
+    messages:
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: ethereum (daily)
+          Price: $3,480.25 | RSI14: 58.30 (Neutral)
+          MACD: 62.40 | Signal: 55.10 | Histogram: 7.30
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Pada timeframe daily, Ethereum ($3,480.25) memiliki RSI(14) di 58.30 sehingga
+          belum memasuki area overbought maupun oversold. MACD berada di 62.40 di atas
+          signal 55.10 (histogram 7.30), menunjukkan momentum positif moderat.
+
+  technical_06:
+    route:
+      category: TECHNICAL
+      reasoning: "Indikator 4h Solana EMA12, EMA26, RSI."
+    messages:
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: solana (4h)
+          Price: $214.60 | RSI14: 47.20 | EMA12: $215.10 | EMA26: $216.80
+      - type: ai
+        content: >-
+          ## Data Pasar
+          Pada timeframe 4h, Solana ($214.60) memiliki RSI(14) di 47.20 dengan EMA 12
+          ($215.10) sedikit di bawah EMA 26 ($216.80), mencerminkan konsolidasi jangka
+          pendek yang masih rapuh.
+
+  # ---- FULL_RESEARCH (6) -------------------------------------------------
+  hybrid_01:
+    route:
+      category: FULL_RESEARCH
+      reasoning: "Gabungan makro CPI/Fed, pasar BTC, teknikal, dan berita."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: >-
+          FRED MACRO DATA: CPIAUCSL YoY: +2.68% | FEDFUNDS: 4.33% | DGS10: 4.18%
+          Release Date: 2026-12-12
+      - type: tool
+        name: get_crypto_market_data
+        content: >-
+          CRYPTO MARKET DATA: Bitcoin $96,420.50 (+1.85%) | 24H Volume: $42.3B
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: bitcoin (daily)
+          Price: $96,420.50 | RSI14: 61.40 | Support: $92,500.00 | Resistance: $99,200.00
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "BTC Resilient at $96,420.50 After 2.68% CPI Print",
+          "url": "https://example.com/btc-cpi", "content": "Bitcoin gained 1.85% as
+          2.68% CPI kept Fed policy expectations steady at 4.33%."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Data FRED mencatat inflasi CPI tahunan +2.68%, suku bunga FEDFUNDS 4.33%, dan
+          yield DGS10 di 4.18% (rilis 2026-12-12). Di pasar kripto, Bitcoin berada di
+          $96,420.50 (+1.85%, volume $42.3B) dengan RSI(14) daily 61.40, support di
+          $92,500.00, dan resistance di $99,200.00.
+          ## Skenario Pasar
+          ### Skenario Bullish
+          Jika sentimen makro stabil dan BTC menembus $99,200.00 dengan konfirmasi
+          volume, momentum naik dapat berlanjut secara bertahap.
+          ### Skenario Bearish
+          Apabila yield menguat di atas 4.18% dan menekan aset berisiko, BTC berpotensi
+          menguji ulang area support $92,500.00.
+
+  hybrid_02:
+    route:
+      category: FULL_RESEARCH
+      reasoning: "Rilis makro AS, arus ETF, dan skenario BTC."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: "FRED MACRO DATA: CPIAUCSL YoY: +2.68% | FEDFUNDS: 4.33%"
+      - type: tool
+        name: get_crypto_market_data
+        content: "CRYPTO MARKET DATA: Bitcoin $96,420.50 (+1.85%)"
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: bitcoin (daily) RSI14: 61.40 | Support: $92,500.00 |
+          Resistance: $99,200.00
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "BTC ETF Inflows Reach $312M Amid 2.68% CPI",
+          "url": "https://example.com/etf-macro", "content": "Spot ETF inflow $312M
+          helped offset cautious Fed stance at 4.33%."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Arus masuk ETF spot sebesar $312M menopang harga Bitcoin di $96,420.50 (+1.85%)
+          di tengah inflasi CPI +2.68% dan suku bunga FEDFUNDS 4.33%.
+          ## Skenario Pasar
+          ### Skenario Bullish
+          Kelanjutan inflow ETF di atas $312M dapat mendorong uji resistance $99,200.00
+          selama RSI(14) 61.40 terjaga.
+          ### Skenario Bearish
+          Jika arus ETF melambat dan sentimen makro memburuk, harga rentan terkoreksi
+          menuju support $92,500.00.
+
+  hybrid_03:
+    route:
+      category: FULL_RESEARCH
+      reasoning: "Market outlook harian makro + harga dan teknikal ETH."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: "FRED MACRO DATA: FEDFUNDS: 4.33% | DGS10: 4.18%"
+      - type: tool
+        name: get_crypto_market_data
+        content: "CRYPTO MARKET DATA: Ethereum $3,480.25 (+2.40%)"
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: ethereum (daily) RSI14: 58.30 | Support: $3,320.00 |
+          Resistance: $3,600.00
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "Daily Outlook: ETH at $3,480.25 With Yield at 4.18%",
+          "url": "https://example.com/eth-outlook", "content": "Ethereum gained 2.40%
+          while 10-year yield held 4.18%."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Dalam outlook harian, latar makro menunjukkan FEDFUNDS 4.33% dan DGS10 4.18%.
+          Ethereum berada di $3,480.25 (+2.40%) dengan RSI(14) daily 58.30, support
+          $3,320.00, dan resistance $3,600.00. Perhatikan manajemen risiko karena
+          sensitivitas aset kripto terhadap pergerakan yield obligasi.
+
+  hybrid_04:
+    route:
+      category: FULL_RESEARCH
+      reasoning: "Implikasi yield US Treasury 10Y terhadap BTC dan RSI."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: "FRED MACRO DATA: DGS10: 4.18% (+0.06%)"
+      - type: tool
+        name: get_crypto_market_data
+        content: "CRYPTO MARKET DATA: Bitcoin $96,420.50 (+1.85%)"
+      - type: tool
+        name: get_technical_indicators
+        content: "TECHNICAL INDICATORS: bitcoin (daily) RSI14: 61.40 | Support: $92,500.00"
+      - type: ai
+        content: >-
+          ## Analisis Fundamental
+          Kenaikan yield US Treasury DGS10 sebesar +0.06% ke 4.18% secara historis
+          sering memperketat kondisi keuangan, meski saat ini Bitcoin tetap bertahan di
+          $96,420.50 (+1.85%) dengan RSI(14) 61.40 dan support $92,500.00. Korelasi ini
+          tidak bersifat mutlak dan tetap perlu dipantau.
+
+  hybrid_05:
+    route:
+      category: FULL_RESEARCH
+      reasoning: "Korelasi DXY, likuiditas global, dan support/resistance BTC & ETH."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: "FRED MACRO DATA: FEDFUNDS: 4.33% | DGS10: 4.18%"
+      - type: tool
+        name: get_crypto_market_data
+        content: "CRYPTO MARKET DATA: BTC $96,420.50 | ETH $3,480.25"
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: BTC Support $92,500.00 / Resistance $99,200.00 |
+          ETH Support $3,320.00 / Resistance $3,600.00
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "DXY at 105.4 Shapes Crypto Liquidity",
+          "url": "https://example.com/dxy-crypto", "content": "DXY near 105.4 remains
+          a key liquidity gauge for BTC and ETH."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Indeks DXY di 105.4 bersama FEDFUNDS 4.33% dan DGS10 4.18% menjadi indikator
+          utama likuiditas global. Bitcoin ($96,420.50) memiliki support $92,500.00 dan
+          resistance $99,200.00, sedangkan Ethereum ($3,480.25) memiliki support
+          $3,320.00 dan resistance $3,600.00.
+
+  hybrid_06:
+    route:
+      category: FULL_RESEARCH
+      reasoning: "Evaluasi makro AS dan kinerja pasar + teknikal Solana."
+    messages:
+      - type: tool
+        name: get_fred_macro_data
+        content: "FRED MACRO DATA: CPIAUCSL YoY: +2.68% | FEDFUNDS: 4.33%"
+      - type: tool
+        name: get_crypto_market_data
+        content: "CRYPTO MARKET DATA: Solana $214.60 (-1.15%)"
+      - type: tool
+        name: get_technical_indicators
+        content: >-
+          TECHNICAL INDICATORS: solana (daily) RSI14: 49.50 | ATR14: $11.20 |
+          Support: $198.00 | Resistance: $228.50
+      - type: tool
+        name: tavily_search
+        content: >-
+          {"results": [{"title": "Macro Backdrop & Solana Consolidation Near $214.60",
+          "url": "https://example.com/sol-macro", "content": "With CPI at 2.68% and
+          Fed rate 4.33%, SOL consolidated at $214.60 (-1.15%)."}]}
+      - type: ai
+        content: >-
+          ## Ringkasan Eksekutif
+          Pada sisi makro, inflasi CPI +2.68% dan suku bunga FEDFUNDS 4.33% menjaga
+          sikap hati-hati investor. Solana diperdagangkan di $214.60 (-1.15%) dengan
+          RSI(14) 49.50, ATR(14) $11.20, support $198.00, dan resistance $228.50.
+
+  # ---- CONVERSATIONAL (6) ------------------------------------------------
+  conv_01:
+    route:
+      category: CONVERSATIONAL
+      reasoning: "Sapaan umum."
+    conversational_reply: >-
+      Halo! Kabar baik. Saya Alpha Intelligence Mentor, siap membantu riset
+      makroekonomi, data pasar kripto, dan analisis indikator teknikal untuk Anda.
+
+  conv_02:
+    route:
+      category: CONVERSATIONAL
+      reasoning: "Pertanyaan mengenai kapabilitas asisten."
+    conversational_reply: >-
+      Saya dapat membantu menganalisis berita dan data makroekonomi (seperti CPI,
+      suku bunga The Fed, dan yield obligasi), memeriksa data pasar kripto, serta
+      menghitung indikator teknikal terverifikasi. Silakan kirim topik atau aset
+      yang ingin Anda pelajari.
+
+  conv_03:
+    route:
+      category: CONVERSATIONAL
+      reasoning: "Ucapan terima kasih."
+    conversational_reply: >-
+      Sama-sama! Jika Anda membutuhkan analisis makro atau aset kripto lainnya,
+      silakan tanyakan kapan saja.
+
+  conv_04:
+    route:
+      category: CONVERSATIONAL
+      reasoning: "Pertanyaan edukasi umum tentang timeframe."
+    conversational_reply: >-
+      Timeframe panjang seperti harian membantu melihat arah tren utama dengan
+      lebih sedikit gangguan jangka pendek, sedangkan timeframe pendek seperti 4 jam
+      lebih sensitif terhadap fluktuasi cepat namun lebih rentan terhadap sinyal palsu.
+
+  conv_05:
+    route:
+      category: CONVERSATIONAL
+      reasoning: "Pertanyaan edukasi umum tentang manajemen risiko dan stop loss."
+    conversational_reply: >-
+      Manajemen risiko dan stop loss membantu membatasi potensi kerugian per
+      transaksi agar satu skenario yang tidak sesuai harapan tidak merusak
+      keseluruhan modal.
+
+  conv_06:
+    route:
+      category: CONVERSATIONAL
+      reasoning: "Greeting and identity question in English."
+    conversational_reply: >-
+      Good morning! I am AlphaMacro-Crypto's Alpha Intelligence Mentor, an AI
+      research assistant for macroeconomic conditions, crypto market data, and
+      verified technical indicators.

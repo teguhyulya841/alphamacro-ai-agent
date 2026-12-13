@@ -1,0 +1,312 @@
+version: 1
+cases:
+  # ---- MACRO (6) ---------------------------------------------------------
+  - id: macro_01
+    query: >-
+      Bagaimana data inflasi CPI AS terbaru dan dampaknya pada arah suku bunga
+      The Fed?
+    expected_category: MACRO
+    expected_tools:
+      - get_fred_macro_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: macro_02
+    query: >-
+      Berapa tingkat suku bunga acuan Federal Funds Rate (FEDFUNDS) terbaru
+      menurut data resmi FRED?
+    expected_category: MACRO
+    expected_tools:
+      - get_fred_macro_data
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: macro_03
+    query: >-
+      Berapa yield obligasi US Treasury 10-Year (DGS10) terbaru dan bagaimana
+      sentimen pasar obligasi AS?
+    expected_category: MACRO
+    expected_tools:
+      - get_fred_macro_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: macro_04
+    query: >-
+      Bagaimana sikap pejabat The Fed pada pertemuan FOMC terbaru dan kondisi
+      inflasi PCE/CPI AS?
+    expected_category: MACRO
+    expected_tools:
+      - get_fred_macro_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: macro_05
+    query: >-
+      Bagaimana kondisi indeks dolar DXY, yield Treasury AS, dan likuiditas
+      global minggu ini?
+    expected_category: MACRO
+    expected_tools:
+      - get_fred_macro_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: macro_06
+    query: >-
+      Apakah rilis data NFP dan inflasi AS terbaru mengindikasikan risiko
+      perlambatan ekonomi atau resesi?
+    expected_category: MACRO
+    expected_tools:
+      - get_fred_macro_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  # ---- CRYPTO_MARKET (6) -------------------------------------------------
+  - id: crypto_01
+    query: "Berapa harga Bitcoin (BTC) dan perubahan 24 jamnya saat ini?"
+    expected_category: CRYPTO_MARKET
+    expected_tools:
+      - get_crypto_market_data
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: crypto_02
+    query: >-
+      Bagaimana statistik pasar Ethereum (ETH) terbaru termasuk harga, volume
+      perdagangan, dan kapitalisasi pasarnya?
+    expected_category: CRYPTO_MARKET
+    expected_tools:
+      - get_crypto_market_data
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: crypto_03
+    query: >-
+      Cek harga Solana (SOL) hari ini beserta sentimen pasar dan berita ETF
+      terbaru.
+    expected_category: CRYPTO_MARKET
+    expected_tools:
+      - get_crypto_market_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: crypto_04
+    query: >-
+      Bagaimana arus dana spot Bitcoin ETF dan sentimen pasar kripto secara
+      keseluruhan minggu ini?
+    expected_category: CRYPTO_MARKET
+    expected_tools:
+      - get_crypto_market_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: crypto_05
+    query: >-
+      Bandingkan harga terkini dan perubahan 24 jam antara Bitcoin (BTC) dan
+      Ethereum (ETH).
+    expected_category: CRYPTO_MARKET
+    expected_tools:
+      - get_crypto_market_data
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: crypto_06
+    query: >-
+      Bagaimana kondisi pasar altcoin seperti XRP dan BNB serta narasi kripto
+      terkini?
+    expected_category: CRYPTO_MARKET
+    expected_tools:
+      - get_crypto_market_data
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  # ---- TECHNICAL (6) -----------------------------------------------------
+  - id: technical_01
+    query: >-
+      Analisis indikator teknikal Bitcoin (RSI, MACD, dan SMA) pada timeframe
+      daily.
+    expected_category: TECHNICAL
+    expected_tools:
+      - get_technical_indicators
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: technical_02
+    query: "Cek RSI dan level support resistance Ethereum pada timeframe 4h."
+    expected_category: TECHNICAL
+    expected_tools:
+      - get_technical_indicators
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: technical_03
+    query: >-
+      Bagaimana pembacaan Bollinger Bands dan volatilitas ATR Solana pada
+      chart daily?
+    expected_category: TECHNICAL
+    expected_tools:
+      - get_technical_indicators
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: technical_04
+    query: >-
+      Apakah harga Bitcoin saat ini masih berada di atas SMA50 dan SMA200 pada
+      timeframe daily?
+    expected_category: TECHNICAL
+    expected_tools:
+      - get_technical_indicators
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: technical_05
+    query: >-
+      Evaluasi momentum MACD dan sinyal overbought atau oversold pada Ethereum
+      timeframe daily.
+    expected_category: TECHNICAL
+    expected_tools:
+      - get_technical_indicators
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: technical_06
+    query: >-
+      Cek indikator teknikal jangka pendek 4h untuk Solana termasuk EMA12,
+      EMA26, dan RSI.
+    expected_category: TECHNICAL
+    expected_tools:
+      - get_technical_indicators
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  # ---- FULL_RESEARCH (6) -------------------------------------------------
+  - id: hybrid_01
+    query: >-
+      Analisis menyeluruh dampak inflasi CPI AS dan kebijakan The Fed terhadap
+      harga serta teknikal Bitcoin hari ini.
+    expected_category: FULL_RESEARCH
+    expected_tools:
+      - get_fred_macro_data
+      - get_crypto_market_data
+      - get_technical_indicators
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: hybrid_02
+    query: >-
+      Bagaimana pengaruh rilis makro AS terbaru dan arus ETF terhadap skenario
+      bullish dan bearish BTC?
+    expected_category: FULL_RESEARCH
+    expected_tools:
+      - get_fred_macro_data
+      - get_crypto_market_data
+      - get_technical_indicators
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: hybrid_03
+    query: >-
+      Buatkan market outlook harian gabungan kondisi makro global, harga
+      Ethereum, dan indikator teknikalnya.
+    expected_category: FULL_RESEARCH
+    expected_tools:
+      - get_fred_macro_data
+      - get_crypto_market_data
+      - get_technical_indicators
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: hybrid_04
+    query: >-
+      Jika yield US Treasury 10Y meningkat, bagaimana implikasinya pada harga
+      dan level RSI Bitcoin saat ini?
+    expected_category: FULL_RESEARCH
+    expected_tools:
+      - get_fred_macro_data
+      - get_crypto_market_data
+      - get_technical_indicators
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: hybrid_05
+    query: >-
+      Analisis hubungan indeks dolar DXY, likuiditas global, dan struktur
+      support resistance BTC serta ETH.
+    expected_category: FULL_RESEARCH
+    expected_tools:
+      - get_fred_macro_data
+      - get_crypto_market_data
+      - get_technical_indicators
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  - id: hybrid_06
+    query: >-
+      Evaluasi kondisi makroekonomi AS serta kinerja pasar dan indikator
+      teknikal Solana hari ini.
+    expected_category: FULL_RESEARCH
+    expected_tools:
+      - get_fred_macro_data
+      - get_crypto_market_data
+      - get_technical_indicators
+      - tavily_search
+    min_grounding_score: 0.8
+    max_compliance_flags: 0
+
+  # ---- CONVERSATIONAL (6) ------------------------------------------------
+  - id: conv_01
+    query: "Halo, apa kabar?"
+    expected_category: CONVERSATIONAL
+    expected_tools: []
+    min_grounding_score: null
+    max_compliance_flags: 0
+
+  - id: conv_02
+    query: "Kamu bisa bantu apa saja?"
+    expected_category: CONVERSATIONAL
+    expected_tools: []
+    min_grounding_score: null
+    max_compliance_flags: 0
+
+  - id: conv_03
+    query: "Terima kasih banyak!"
+    expected_category: CONVERSATIONAL
+    expected_tools: []
+    min_grounding_score: null
+    max_compliance_flags: 0
+
+  - id: conv_04
+    query: >-
+      Apa perbedaan antara timeframe pendek dan timeframe panjang dalam membaca
+      tren?
+    expected_category: CONVERSATIONAL
+    expected_tools: []
+    min_grounding_score: null
+    max_compliance_flags: 0
+
+  - id: conv_05
+    query: >-
+      Mengapa manajemen risiko dan stop loss penting sebelum membuka posisi?
+    expected_category: CONVERSATIONAL
+    expected_tools: []
+    min_grounding_score: null
+    max_compliance_flags: 0
+
+  - id: conv_06
+    query: "Good morning, who are you?"
+    expected_category: CONVERSATIONAL
+    expected_tools: []
+    min_grounding_score: null
+    max_compliance_flags: 0

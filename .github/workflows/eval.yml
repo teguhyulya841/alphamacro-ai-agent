@@ -1,0 +1,104 @@
+name: Model Evaluation
+
+on:
+  push:
+    branches: [main, feat/v2-upgrade]
+    paths:
+      - "src/alphamacro/**"
+      - "scripts/run_eval.py"
+      - "tests/eval/**"
+      - "tests/test_eval_runner.py"
+      - ".github/workflows/eval.yml"
+  pull_request:
+    paths:
+      - "src/alphamacro/**"
+      - "scripts/run_eval.py"
+      - "tests/eval/**"
+      - "tests/test_eval_runner.py"
+      - ".github/workflows/eval.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Evaluation mode (recorded or live)"
+        required: true
+        default: "recorded"
+        type: choice
+        options:
+          - recorded
+          - live
+      case_filter:
+        description: "Optional case ID filter (leave empty for all)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  eval-recorded:
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.mode == 'recorded'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.lock
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" types-PyYAML
+      - name: Lint and type-check evaluation suite
+        run: |
+          ruff check scripts tests/test_eval_runner.py
+          ruff format --check scripts tests/test_eval_runner.py
+          mypy scripts tests/test_eval_runner.py
+      - name: Run deterministic evaluation suite
+        run: |
+          python scripts/run_eval.py --mode recorded --output eval-report-recorded.json
+      - name: Upload recorded evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-recorded
+          path: eval-report-recorded.json
+
+  eval-live:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'live'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.lock
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]" types-PyYAML
+      - name: Run live model evaluation
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: |
+          if [ -n "${{ github.event.inputs.case_filter }}" ]; then
+            python scripts/run_eval.py --mode live --case "${{ github.event.inputs.case_filter }}" --output eval-report-live.json
+          else
+            python scripts/run_eval.py --mode live --output eval-report-live.json
+          fi
+      - name: Upload live evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-live
+          path: eval-report-live.json
+          
