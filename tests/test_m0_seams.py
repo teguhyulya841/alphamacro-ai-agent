@@ -8,7 +8,13 @@ from datetime import UTC, datetime
 import pytest
 
 from alphamacro.clock import FrozenClock, SystemClock
-from alphamacro.config import ApiSettings, BotSettings, Settings, StateSettings
+from alphamacro.config import (
+    ApiSettings,
+    BotSettings,
+    Settings,
+    StateSettings,
+    WorkerSettings,
+)
 from alphamacro.exceptions import ConfigurationError
 from alphamacro.models import (
     AgentResult,
@@ -91,8 +97,15 @@ def test_state_settings_requires_redis_url_when_backend_redis(
 ) -> None:
     monkeypatch.setenv("STATE_BACKEND", "redis")
     monkeypatch.delenv("STATE_REDIS_URL", raising=False)
+    monkeypatch.delenv("REDIS_URL", raising=False)
     with pytest.raises(ConfigurationError):
         StateSettings.from_env(load_env=False)
+
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/2")
+    cfg = StateSettings.from_env(load_env=False)
+    assert cfg.redis_url is not None
+    assert cfg.redis_url.get_secret_value() == "redis://localhost:6379/2"
+    assert cfg.secrets() == ("redis://localhost:6379/2",)
 
 
 def test_bot_and_api_settings_parse_csv_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -110,3 +123,11 @@ def test_bot_and_api_settings_parse_csv_env(monkeypatch: pytest.MonkeyPatch) -> 
         {"read", "write", "admin"}
     )
     assert api_cfg.api_key_hashes["client1"].expires_at is None
+
+
+def test_worker_settings_defaults_and_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+
+
+    monkeypatch.delenv("REDIS_URL", raising=False)
+    cfg = WorkerSettings.from_env(load_env=False)
+    assert cfg.secrets() == ()
