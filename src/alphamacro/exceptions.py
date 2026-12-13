@@ -21,6 +21,19 @@ class AgentExecutionError(AlphaMacroError):
     """The research agent failed to produce an answer."""
 
 
+class ServiceBusyError(AgentExecutionError):
+    """The service or an upstream model is temporarily overloaded."""
+
+    def __init__(
+        self,
+        message: str = "Layanan sedang sibuk. Silakan coba lagi sebentar lagi.",
+        *,
+        retry_after_s: int = 5,
+    ) -> None:
+        super().__init__(message)
+        self.retry_after_s = max(1, int(retry_after_s))
+
+
 class CoinNotFoundError(MarketDataError):
     """The requested coin id does not exist at the data provider."""
 

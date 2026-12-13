@@ -57,6 +57,33 @@ def test_ignored_noise():
     assert check(report).total == 0
 
 
+def test_technical_indicator_parameters_and_timeframes_ignored():
+    tech_tool = (
+        "TECHNICAL INDICATORS: BTC (4H)\n"
+        "Price: $98,512.34\nRSI(14): 32.32\nSMA(50): $96,400.00\n"
+        "SMA(200): $88,120.50\nEMA(21): $97,850.10\nATR(14): $1,420.00\n"
+        "MACD(12,26,9): -215.40\nBollinger(20,2) Upper: $101,200.00"
+    )
+    report = (
+        "Pada timeframe 4H (dan konfirmasi 1D serta 15m), RSI 14 tercatat di 32,32. "
+        "Harga berada di atas SMA 50 ($96,400), SMA 200 ($88,120.50), dan EMA 21 "
+        "($97,850.10). ATR 14 sebesar $1,420 sementara MACD (12, 26, 9) di -215.40 "
+        "dan Bollinger (20, 2) atas pada $101,200."
+    )
+    result = verify_numeric_grounding(report, [tech_tool])
+    assert result.total == 7
+    assert result.verified == 7
+    assert result.score == 1.0
+    assert result.ungrounded == []
+
+
+def test_indicator_parameters_edge_cases():
+    report = (
+        "Evaluasi RSI(14), MA 200, EMA-12, Stoch(14, 3, 3), serta TF 4h tanpa nilai."
+    )
+    assert check(report).total == 0
+
+
 def test_score_and_listing():
     result = check("Harga $98,512.34 dan RSI 58.32 tetapi target $120,000 dan 9.9%.")
     assert (result.total, result.verified) == (4, 2)
@@ -82,3 +109,31 @@ def test_tolerance_is_configurable():
 def test_ambiguous_separator_reads_both_ways():
     candidates = {round(v, 3) for v, _ in extract_mentions("98.500")[0].candidates}
     assert candidates == {98500.0, 98.5}
+
+
+hypothesis = pytest.importorskip("hypothesis")
+from hypothesis import given  # noqa: E402
+from hypothesis import strategies as st  # noqa: E402
+
+
+@given(
+    indicator=st.sampled_from(["RSI", "SMA", "EMA", "MA", "ATR", "ADX", "CCI", "MFI"]),
+    period=st.integers(min_value=11, max_value=250),
+    timeframe=st.sampled_from(["1m", "5m", "15m", "30m", "1h", "4h", "4H", "1D", "1W"]),
+    actual_val=st.floats(
+        min_value=11.0, max_value=99999.0, allow_nan=False, allow_infinity=False
+    ),
+)
+def test_property_indicator_params_never_pollute_grounding(
+    indicator: str, period: int, timeframe: str, actual_val: float
+) -> None:
+    formatted_val = f"{actual_val:.2f}"
+    tool_out = f"Metric: {formatted_val}"
+    report = (
+        f"Pada timeframe {timeframe}, indikator {indicator} {period} "
+        f"berada di level {formatted_val}."
+    )
+    res = verify_numeric_grounding(report, [tool_out])
+    assert res.total == 1
+    assert res.verified == 1
+    assert res.score == 1.0

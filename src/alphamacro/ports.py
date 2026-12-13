@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import builtins
 from typing import Protocol, runtime_checkable
 
 from pydantic import AwareDatetime
 
 from alphamacro.models import (
+    AlertRule,
     CacheEntry,
+    ChatTurn,
     CoinId,
     Lease,
     RateDecision,
@@ -61,3 +64,34 @@ class MarketFeed(Protocol):
     async def fetch_spot_price(
         self, coin_id: CoinId, *, now: AwareDatetime
     ) -> float | None: ...
+
+
+@runtime_checkable
+class ConversationStore(Protocol):
+    """Short-term per-user conversation turn store with bounded history & TTL."""
+
+    async def append(
+        self,
+        user_key: str,
+        turn: ChatTurn,
+        *,
+        max_turns: int = 8,
+        ttl_s: int = 1800,
+    ) -> None: ...
+
+    async def recent(self, user_key: str, *, limit: int = 8) -> list[ChatTurn]: ...
+
+    async def clear(self, user_key: str) -> None: ...
+
+
+@runtime_checkable
+class RuleStore(Protocol):
+    """Persistent owner-scoped alert rule store."""
+
+    async def upsert(self, rule: AlertRule, *, max_rules: int = 200) -> AlertRule: ...
+
+    async def delete(self, owner: str, rule_id: str) -> bool: ...
+
+    async def list(self, owner: str) -> builtins.list[AlertRule]: ...
+
+    async def list_all(self) -> builtins.list[AlertRule]: ...

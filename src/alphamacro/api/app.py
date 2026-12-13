@@ -9,6 +9,7 @@ import inspect
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastapi import (
@@ -25,7 +26,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from alphamacro import __version__
-from alphamacro.api.auth import verify_key
+from alphamacro.api.auth import ApiKeyRecord, authenticate_key
 from alphamacro.config import ApiSettings, StateSettings
 from alphamacro.constants import DISCLAIMER
 from alphamacro.exceptions import (
@@ -34,6 +35,7 @@ from alphamacro.exceptions import (
     InvalidQueryError,
     MarketDataError,
     PolicyViolationError,
+    ServiceBusyError,
 )
 from alphamacro.infra.state import StateBundle, build_state
 from alphamacro.models import (
@@ -47,7 +49,11 @@ from alphamacro.models import (
     RateRule,
     Source,
     StateBackend,
-    VenueQuote,
+)
+from alphamacro.observability import (
+    METRICS,
+    PROMETHEUS_CONTENT_TYPE,
+    request_id_context,
 )
 from alphamacro.tools import AsyncCoinGeckoClient, async_fetch_snapshot, fetch_snapshot
 
@@ -65,6 +71,30 @@ def _supports_kwarg(fn: Any, kwarg: str) -> bool:
     return kwarg in sig.parameters or any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
     )
+
+
+async def _check_state_health(bundle: StateBundle) -> None:
+    """Verify state backend connectivity for readiness checks."""
+    cache = bundle.cache
+    db = getattr(cache, "_db", None)
+    if db is not None and inspect.iscoroutinefunction(
+        getattr(db, "ensure_initialized", None)
+    ):
+        await db.ensure_initialized()
+        connect = getattr(db, "connect", None)
+        if callable(connect):
+            async with connect() as conn:
+                await conn.execute("SELECT 1;")
+            return
+
+    redis_client = getattr(cache, "_client", None)
+    if redis_client is not None and inspect.iscoroutinefunction(
+        getattr(redis_client, "ping", None)
+    ):
+        await redis_client.ping()
+        return
+
+    await cache.get("__readyz_probe__")
 
 
 class AnalyzeRequest(BaseModel):
@@ -92,80 +122,37 @@ class AnalyzeResponse(BaseModel):
 
     @classmethod
     def from_result(cls, result: Any) -> "AnalyzeResponse":
-        grounding = None
-        if getattr(result, "grounding", None) is not None:
-            g = result.grounding
-            grounding = GroundingReport(
-                total=g.total,
-                verified=g.verified,
-                score=g.score,
-                ungrounded=list(g.ungrounded),
-            )
-        confidence = None
-        if getattr(result, "confidence", None) is not None:
-            c = result.confidence
-            confidence = ConfidenceReport(
-                level=c.level,
-                score=c.score,
-                grounding_score=c.grounding_score,
-                observation_count=c.observation_count,
-                stale_observations=c.stale_observations,
-                max_age_s=c.max_age_s,
-                reasons=list(c.reasons),
-            )
-        observations = [
-            Observation(
-                source=o.source,
-                endpoint=o.endpoint,
-                entity=o.entity,
-                observed_at=o.observed_at,
-                fetched_at=o.fetched_at,
-                freshness=o.freshness,
-                age_s=o.age_s,
-                metrics=dict(o.metrics),
-                urls=list(o.urls),
-                cross_validation=o.cross_validation,
-            )
-            for o in getattr(result, "observations", [])
-        ]
-        cross_validations = [
-            CrossValidationReport(
-                coin_id=cv.coin_id,
-                reference_venue=cv.reference_venue,
-                reference_price_usd=cv.reference_price_usd,
-                quotes=[
-                    VenueQuote(
-                        venue=q.venue,
-                        symbol=q.symbol,
-                        price_usd=q.price_usd,
-                        observed_at=q.observed_at,
-                        fetched_at=q.fetched_at,
-                        freshness=q.freshness,
-                        age_s=q.age_s,
-                    )
-                    for q in cv.quotes
-                ],
-                consensus_price_usd=cv.consensus_price_usd,
-                max_spread_pct=cv.max_spread_pct,
-                divergent_venues=list(cv.divergent_venues),
-                is_consistent=cv.is_consistent,
-                warnings=list(cv.warnings),
-            )
-            for cv in getattr(result, "cross_validations", [])
-        ]
+        raw_grounding = getattr(result, "grounding", None)
+        raw_confidence = getattr(result, "confidence", None)
         return cls(
             request_id=result.request_id,
             category=result.category,
             analysis_time=result.analysis_time,
             report=result.report,
             tools_used=list(result.tools_used),
-            sources=[Source(title=s.title, url=s.url) for s in result.sources],
+            sources=[
+                Source.model_validate(s, from_attributes=True) for s in result.sources
+            ],
             warnings=list(result.warnings),
             compliance_flags=list(result.compliance_flags),
-            grounding=grounding,
-            observations=observations,
-            cross_validations=cross_validations,
-            confidence=confidence,
+            grounding=(
+                GroundingReport.model_validate(raw_grounding, from_attributes=True)
+                if raw_grounding is not None
+                else None
+            ),
+            observations=[
+                Observation.model_validate(o, from_attributes=True)
+                for o in getattr(result, "observations", [])
+            ],
+            cross_validations=[
+                CrossValidationReport.model_validate(cv, from_attributes=True)
+                for cv in getattr(result, "cross_validations", [])
+            ],
+            confidence=(
+                ConfidenceReport.model_validate(raw_confidence, from_attributes=True)
+                if raw_confidence is not None
+                else None
+            ),
             latency_seconds=result.latency_seconds,
             model=result.model,
             disclaimer=_PLAIN_DISCLAIMER,
@@ -230,7 +217,8 @@ def create_app(
         request.state.request_id = (
             supplied if _REQUEST_ID_RE.match(supplied) else uuid.uuid4().hex[:16]
         )
-        response = await call_next(request)
+        with request_id_context(request.state.request_id):
+            response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -240,16 +228,16 @@ def create_app(
     async def authenticate(
         request: Request,
         x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
-    ) -> str:
-        name = verify_key(x_api_key, settings.api_key_hashes)
-        if name is None:
+    ) -> ApiKeyRecord:
+        record = authenticate_key(x_api_key, settings.api_key_hashes)
+        if record is None:
             raise _error(
                 401,
                 "unauthorized",
-                "API key tidak valid atau tidak ada.",
+                "API key tidak valid, tidak ada, atau sudah kedaluwarsa.",
                 request.state.request_id,
             )
-        decision = await bundle.limiter.check(name, rate_rule)
+        decision = await bundle.limiter.check(record.name, rate_rule)
         if not decision.allowed:
             wait = int(decision.retry_after_s) + 1
             raise _error(
@@ -259,15 +247,56 @@ def create_app(
                 request.state.request_id,
                 {"Retry-After": str(wait)},
             )
-        return name
+        return record
+
+    def require_scope(scope: str) -> Callable[..., ApiKeyRecord]:
+        def _checker(
+            request: Request,
+            caller: Annotated[ApiKeyRecord, Depends(authenticate)],
+        ) -> ApiKeyRecord:
+            if not caller.allows(scope):
+                raise _error(
+                    403,
+                    "insufficient_scope",
+                    f"API key tidak memiliki izin '{scope}' untuk endpoint ini.",
+                    request.state.request_id,
+                )
+            return caller
+
+        return _checker
 
     @app.get("/healthz", tags=["ops"])
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
     @app.get("/readyz", tags=["ops"])
-    async def readyz() -> dict[str, str]:
-        return {"status": "ready", "version": __version__}
+    async def readyz() -> Response:
+        try:
+            await asyncio.wait_for(_check_state_health(bundle), timeout=2.0)
+        except Exception:
+            logger.warning("Readiness check failed: state backend unavailable")
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "version": __version__,
+                    "state": "unavailable",
+                },
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "status": "ready",
+                "version": __version__,
+                "state": "ok",
+            },
+        )
+
+    @app.get("/metrics", tags=["ops"])
+    async def metrics(
+        caller: Annotated[ApiKeyRecord, Depends(require_scope("read"))],
+    ) -> Response:
+        return Response(content=METRICS.render(), media_type=PROMETHEUS_CONTENT_TYPE)
 
     @app.post(
         "/v1/analyze",
@@ -276,13 +305,16 @@ def create_app(
         responses={
             400: {"model": ErrorBody},
             401: {"model": ErrorBody},
+            403: {"model": ErrorBody},
             429: {"model": ErrorBody},
+            503: {"model": ErrorBody},
+            504: {"model": ErrorBody},
         },
     )
     async def analyze(
         body: AnalyzeRequest,
         request: Request,
-        caller: Annotated[str, Depends(authenticate)],
+        caller: Annotated[ApiKeyRecord, Depends(require_scope("read"))],
     ) -> AnalyzeResponse:
         request_id = request.state.request_id
         if semaphore.locked():
@@ -297,20 +329,42 @@ def create_app(
             try:
                 arun = getattr(engine, "arun", None)
                 run_kwargs: dict[str, Any] = {
-                    "user_id": caller,
+                    "user_id": caller.name,
                     "channel": "api",
                     "request_id": request_id,
                 }
                 if inspect.iscoroutinefunction(arun):
                     if _supports_kwarg(arun, "allow_conversational"):
                         run_kwargs["allow_conversational"] = False
-                    result = await arun(body.query, **run_kwargs)
+                    coro = arun(body.query, **run_kwargs)
                 else:
                     if _supports_kwarg(engine.run, "allow_conversational"):
                         run_kwargs["allow_conversational"] = False
-                    result = await asyncio.to_thread(
-                        engine.run, body.query, **run_kwargs
-                    )
+                    coro = asyncio.to_thread(engine.run, body.query, **run_kwargs)
+                result = await asyncio.wait_for(
+                    coro, timeout=settings.request_timeout_s
+                )
+            except TimeoutError as exc:
+                logger.warning(
+                    "API request timed out after %.1fs request_id=%s",
+                    settings.request_timeout_s,
+                    request_id,
+                )
+                raise _error(
+                    504,
+                    "request_timeout",
+                    "Permintaan melebihi batas waktu pemrosesan.",
+                    request_id,
+                ) from exc
+            except ServiceBusyError as exc:
+                retry_after = str(getattr(exc, "retry_after_s", 5))
+                raise _error(
+                    503,
+                    "busy",
+                    str(exc),
+                    request_id,
+                    {"Retry-After": retry_after},
+                ) from exc
             except PolicyViolationError as exc:
                 raise _error(400, "policy_violation", str(exc), request_id) from exc
             except InvalidQueryError as exc:
@@ -328,7 +382,7 @@ def create_app(
     @app.get("/v1/indicators/{coin_id}", tags=["research"])
     async def indicators(
         request: Request,
-        caller: Annotated[str, Depends(authenticate)],
+        caller: Annotated[ApiKeyRecord, Depends(require_scope("read"))],
         coin_id: Annotated[str, Path(pattern=r"^[a-z0-9][a-z0-9\-]{0,63}$")],
         timeframe: Annotated[Literal["daily", "4h"], Query()] = "daily",
     ) -> dict[str, Any]:
@@ -360,7 +414,7 @@ def create_app(
     @app.get("/v1/alerts", response_model=list[AlertRule], tags=["alerts"])
     async def list_alerts(
         request: Request,
-        caller: Annotated[str, Depends(authenticate)],
+        caller: Annotated[ApiKeyRecord, Depends(require_scope("read"))],
     ) -> list[AlertRule]:
         if scheduler is None:
             raise _error(
@@ -371,14 +425,18 @@ def create_app(
             )
         alist = getattr(scheduler, "alist_rules", None)
         if inspect.iscoroutinefunction(alist):
-            return await alist()
-        return scheduler.list_rules()
+            if _supports_kwarg(alist, "owner"):
+                return await alist(owner=caller.name)
+            return [r for r in await alist() if r.owner == caller.name]
+        if _supports_kwarg(scheduler.list_rules, "owner"):
+            return scheduler.list_rules(owner=caller.name)
+        return [r for r in scheduler.list_rules() if r.owner == caller.name]
 
     @app.post("/v1/alerts", response_model=AlertRule, tags=["alerts"])
     async def upsert_alert(
         rule: AlertRule,
         request: Request,
-        caller: Annotated[str, Depends(authenticate)],
+        caller: Annotated[ApiKeyRecord, Depends(require_scope("write"))],
     ) -> AlertRule:
         if scheduler is None:
             raise _error(
@@ -387,11 +445,12 @@ def create_app(
                 "Alert scheduler tidak aktif.",
                 request.state.request_id,
             )
+        owned_rule = rule.model_copy(update={"owner": caller.name})
         try:
             aupsert = getattr(scheduler, "aupsert_rule", None)
             if inspect.iscoroutinefunction(aupsert):
-                return await aupsert(rule)
-            return scheduler.upsert_rule(rule)
+                return await aupsert(owned_rule)
+            return scheduler.upsert_rule(owned_rule)
         except ValueError as exc:
             raise _error(
                 400, "rule_limit_exceeded", str(exc), request.state.request_id
@@ -403,7 +462,7 @@ def create_app(
             str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
         ],
         request: Request,
-        caller: Annotated[str, Depends(authenticate)],
+        caller: Annotated[ApiKeyRecord, Depends(require_scope("write"))],
     ) -> dict[str, Any]:
         if scheduler is None:
             raise _error(
@@ -413,11 +472,18 @@ def create_app(
                 request.state.request_id,
             )
         aremove = getattr(scheduler, "aremove_rule", None)
-        removed = (
-            await aremove(rule_id)
-            if inspect.iscoroutinefunction(aremove)
-            else scheduler.remove_rule(rule_id)
-        )
+        if inspect.iscoroutinefunction(aremove):
+            removed = (
+                await aremove(rule_id, owner=caller.name)
+                if _supports_kwarg(aremove, "owner")
+                else await aremove(rule_id)
+            )
+        else:
+            removed = (
+                scheduler.remove_rule(rule_id, owner=caller.name)
+                if _supports_kwarg(scheduler.remove_rule, "owner")
+                else scheduler.remove_rule(rule_id)
+            )
         if not removed:
             raise _error(
                 404,
@@ -430,7 +496,7 @@ def create_app(
     @app.post("/v1/alerts/check", response_model=list[AlertEvent], tags=["alerts"])
     async def trigger_alert_check(
         request: Request,
-        caller: Annotated[str, Depends(authenticate)],
+        caller: Annotated[ApiKeyRecord, Depends(require_scope("write"))],
     ) -> list[AlertEvent]:
         if scheduler is None:
             raise _error(
@@ -439,6 +505,8 @@ def create_app(
                 "Alert scheduler tidak aktif.",
                 request.state.request_id,
             )
+        if _supports_kwarg(scheduler.run_alert_check, "owner"):
+            return await scheduler.run_alert_check(owner=caller.name)
         return await scheduler.run_alert_check()
 
     @app.exception_handler(Exception)

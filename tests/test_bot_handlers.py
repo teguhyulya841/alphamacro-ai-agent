@@ -4,14 +4,16 @@ import pytest
 import requests
 from telebot.apihelper import ApiTelegramException
 
-from alphamacro.config import BotSettings
+from alphamacro.config import BotSettings, StateSettings
 from alphamacro.exceptions import InvalidQueryError
+from alphamacro.infra.state import build_state
 from alphamacro.models import (
     AgentResult,
     ConfidenceLevel,
     ConfidenceReport,
     RouteQuery,
     Source,
+    StateBackend,
 )
 from alphamacro.telegram_bot.handlers import BotController
 from alphamacro.telegram_bot.throttle import (
@@ -47,14 +49,17 @@ class FakeBot:
 
 
 class FakeEngine:
-    def __init__(self, error=None, category="MACRO", conversational=False):
+    def __init__(self, error=None, category="MACRO", conversational=False, state=None):
         self.error = error
         self.category = category
         self.conversational = conversational
+        self.state = state
         self.calls = []
+        self.history_calls = []
 
     def run(self, query, **kwargs):
         self.calls.append(query)
+        self.history_calls.append(list(kwargs.get("history") or []))
         on_route = kwargs.get("on_route")
         if on_route is not None:
             on_route(RouteQuery(category=self.category, reasoning="test"))
@@ -96,7 +101,7 @@ def make_message(text="harga btc", user_id=42, chat_type="private"):
     )
 
 
-def controller(engine=None, bot=None, allowed=frozenset(), rate=5):
+def controller(engine=None, bot=None, allowed=frozenset(), rate=5, max_chars=100):
     settings = BotSettings(
         telegram_token="x",
         allowed_user_ids=frozenset(allowed),
@@ -105,7 +110,7 @@ def controller(engine=None, bot=None, allowed=frozenset(), rate=5):
     bot = bot or FakeBot()
     engine = engine or FakeEngine()
     ctrl = BotController(
-        bot, engine, settings, max_query_chars=100,
+        bot, engine, settings, max_query_chars=max_chars,
         limiter=SlidingWindowRateLimiter(rate), active_users=ActiveUserRegistry(),
         sleep=lambda _s: None,
     )  # fmt: skip
@@ -138,6 +143,34 @@ def test_conversational_skips_placeholder_and_trust_badge():
     assert not any("Menganalisis" in t for t in texts(bot))
     assert "Verified" not in texts(bot)[0]
     assert "Halo! Ada yang bisa dibantu?" in texts(bot)[0]
+
+
+def test_conversation_memory_redacts_pii_passes_history_and_resets():
+    bundle = build_state(StateSettings(backend=StateBackend.MEMORY))
+    engine = FakeEngine(category="CONVERSATIONAL", conversational=True, state=bundle)
+    ctrl, bot, _ = controller(engine=engine, max_chars=1000)
+
+    # Turn 1: contains PII email that must be redacted in stored history
+    ctrl.on_text(make_message("Halo, email saya user@example.com"))
+    assert engine.history_calls[0] == []
+
+    # Turn 2: follow-up receives redacted turn 1 + assistant summary
+    ctrl.on_text(make_message("Jelaskan soal RSI"))
+    second_hist = engine.history_calls[1]
+    assert len(second_hist) == 2
+    assert second_hist[0].role == "user"
+    assert "user@example.com" not in second_hist[0].text
+    assert "[EMAIL]" in second_hist[0].text
+    assert second_hist[1].role == "assistant"
+    assert "Halo! Ada yang bisa dibantu?" in second_hist[1].text
+
+    # /reset clears memory for the user
+    ctrl.on_reset(make_message("/reset"))
+    assert "dihapus" in texts(bot)[-1]
+
+    # Turn 3: history is empty again after /reset
+    ctrl.on_text(make_message("Mulai baru"))
+    assert engine.history_calls[2] == []
 
 
 def test_internal_errors_are_not_leaked():
@@ -209,7 +242,8 @@ def test_html_rejection_falls_back_to_plain_text():
 
 
 @pytest.mark.parametrize(
-    "handler", ["on_start", "on_about", "on_unknown_command", "on_unsupported"]
+    "handler",
+    ["on_start", "on_about", "on_reset", "on_unknown_command", "on_unsupported"],
 )
 def test_static_handlers_reply_in_private(handler):
     ctrl, bot, _ = controller()

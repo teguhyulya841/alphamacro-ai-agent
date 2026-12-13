@@ -1,14 +1,17 @@
-"""In-memory implementations of CacheStore, RateLimiter, and LockManager."""
+"""In-memory implementations of CacheStore, RateLimiter, LockManager, and stores."""
 
 from __future__ import annotations
 
 import asyncio
+import builtins
 import uuid
 from collections import deque
 from datetime import timedelta
 
 from alphamacro.models import (
+    AlertRule,
     CacheEntry,
+    ChatTurn,
     Lease,
     RateDecision,
     RateRule,
@@ -145,3 +148,98 @@ class MemoryLockManager:
             existing = self._leases.get(full_name)
             if existing is not None and existing.owner == lease.owner:
                 del self._leases[full_name]
+
+
+class MemoryConversationStore:
+    """In-memory short-term ConversationStore with sliding TTL and max_turns."""
+
+    def __init__(self, clock: Clock, *, prefix: str = "amc:v1:") -> None:
+        self._clock = clock
+        self._prefix = prefix
+        self._turns: dict[str, tuple[list[ChatTurn], float]] = {}
+        self._lock = asyncio.Lock()
+
+    def _full_key(self, user_key: str) -> str:
+        return f"{self._prefix}conv:{user_key}"
+
+    async def append(
+        self,
+        user_key: str,
+        turn: ChatTurn,
+        *,
+        max_turns: int = 8,
+        ttl_s: int = 1800,
+    ) -> None:
+        full_key = self._full_key(user_key)
+        now_epoch = self._clock.now().timestamp()
+        async with self._lock:
+            if ttl_s <= 0 or max_turns <= 0:
+                self._turns.pop(full_key, None)
+                return
+            existing = self._turns.get(full_key)
+            turns: list[ChatTurn] = []
+            if existing is not None:
+                prev_turns, exp = existing
+                if now_epoch <= exp:
+                    turns = list(prev_turns)
+            turns.append(turn)
+            if len(turns) > max_turns:
+                turns = turns[-max_turns:]
+            self._turns[full_key] = (turns, now_epoch + ttl_s)
+
+    async def recent(self, user_key: str, *, limit: int = 8) -> list[ChatTurn]:
+        if limit <= 0:
+            return []
+        full_key = self._full_key(user_key)
+        now_epoch = self._clock.now().timestamp()
+        async with self._lock:
+            existing = self._turns.get(full_key)
+            if existing is None:
+                return []
+            turns, exp = existing
+            if now_epoch > exp:
+                self._turns.pop(full_key, None)
+                return []
+            return list(turns[-limit:])
+
+    async def clear(self, user_key: str) -> None:
+        full_key = self._full_key(user_key)
+        async with self._lock:
+            self._turns.pop(full_key, None)
+
+
+class MemoryRuleStore:
+    """In-memory owner-scoped AlertRule store."""
+
+    def __init__(self, *, prefix: str = "amc:v1:") -> None:
+        self._prefix = prefix
+        self._rules: dict[str, dict[str, AlertRule]] = {}
+        self._lock = asyncio.Lock()
+
+    async def upsert(self, rule: AlertRule, *, max_rules: int = 200) -> AlertRule:
+        async with self._lock:
+            owner_bucket = self._rules.setdefault(rule.owner, {})
+            if rule.rule_id not in owner_bucket and len(owner_bucket) >= max_rules:
+                raise ValueError(
+                    f"Maximum number of alert rules ({max_rules}) reached for owner."
+                )
+            owner_bucket[rule.rule_id] = rule
+            return rule
+
+    async def delete(self, owner: str, rule_id: str) -> bool:
+        async with self._lock:
+            owner_bucket = self._rules.get(owner)
+            if owner_bucket is None:
+                return False
+            removed = owner_bucket.pop(rule_id, None) is not None
+            if not owner_bucket:
+                self._rules.pop(owner, None)
+            return removed
+
+    async def list(self, owner: str) -> builtins.list[AlertRule]:
+        async with self._lock:
+            return builtins.list(self._rules.get(owner, {}).values())
+
+    async def list_all(self) -> builtins.list[AlertRule]:
+        async with self._lock:
+            return [rule for bucket in self._rules.values() for rule in bucket.values()]

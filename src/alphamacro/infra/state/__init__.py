@@ -1,4 +1,4 @@
-"""State backend factory returning unified CacheStore, RateLimiter, and LockManager."""
+"""State backend factory returning unified CacheStore, RateLimiter, LockManager."""
 
 from __future__ import annotations
 
@@ -11,22 +11,35 @@ from alphamacro.config import StateSettings
 from alphamacro.exceptions import ConfigurationError
 from alphamacro.infra.state.memory import (
     MemoryCacheStore,
+    MemoryConversationStore,
     MemoryLockManager,
     MemoryRateLimiter,
+    MemoryRuleStore,
 )
 from alphamacro.infra.state.redis import (
     RedisCacheStore,
+    RedisConversationStore,
     RedisLockManager,
     RedisRateLimiter,
+    RedisRuleStore,
 )
 from alphamacro.infra.state.sqlite import (
     SqliteCacheStore,
+    SqliteConversationStore,
     SqliteDatabase,
     SqliteLockManager,
     SqliteRateLimiter,
+    SqliteRuleStore,
 )
 from alphamacro.models import StateBackend
-from alphamacro.ports import CacheStore, Clock, LockManager, RateLimiter
+from alphamacro.ports import (
+    CacheStore,
+    Clock,
+    ConversationStore,
+    LockManager,
+    RateLimiter,
+    RuleStore,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +49,8 @@ class StateBundle:
     cache: CacheStore
     limiter: RateLimiter
     locks: LockManager
+    conversations: ConversationStore | None = None
+    rules: RuleStore | None = None
     close_fn: Callable[[], Awaitable[None]] | None = None
 
     async def aclose(self) -> None:
@@ -58,6 +73,10 @@ def build_state(
             cache=MemoryCacheStore(active_clock, prefix=settings.key_prefix),
             limiter=MemoryRateLimiter(active_clock, prefix=settings.key_prefix),
             locks=MemoryLockManager(active_clock, prefix=settings.key_prefix),
+            conversations=MemoryConversationStore(
+                active_clock, prefix=settings.key_prefix
+            ),
+            rules=MemoryRuleStore(prefix=settings.key_prefix),
         )
 
     if settings.backend is StateBackend.SQLITE:
@@ -76,6 +95,18 @@ def build_state(
                 degraded_mode=settings.degraded_mode,
             ),
             locks=SqliteLockManager(
+                db,
+                active_clock,
+                prefix=settings.key_prefix,
+                degraded_mode=settings.degraded_mode,
+            ),
+            conversations=SqliteConversationStore(
+                db,
+                active_clock,
+                prefix=settings.key_prefix,
+                degraded_mode=settings.degraded_mode,
+            ),
+            rules=SqliteRuleStore(
                 db,
                 active_clock,
                 prefix=settings.key_prefix,
@@ -121,6 +152,18 @@ def build_state(
                 degraded_mode=settings.degraded_mode,
             ),
             locks=RedisLockManager(
+                client,
+                active_clock,
+                prefix=settings.key_prefix,
+                degraded_mode=settings.degraded_mode,
+            ),
+            conversations=RedisConversationStore(
+                client,
+                active_clock,
+                prefix=settings.key_prefix,
+                degraded_mode=settings.degraded_mode,
+            ),
+            rules=RedisRuleStore(
                 client,
                 active_clock,
                 prefix=settings.key_prefix,

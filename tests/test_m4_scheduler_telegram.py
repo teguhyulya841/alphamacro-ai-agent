@@ -21,6 +21,8 @@ from alphamacro.models import (
     AgentResult,
     AlertOperator,
     AlertRule,
+    CacheClass,
+    CacheEntry,
     ConfidenceLevel,
     ConfidenceReport,
     DigestSchedule,
@@ -194,8 +196,9 @@ async def test_scheduler_alerts_cooldown_and_digest_delivery() -> None:
         await tg_http.aclose()
 
 
-def test_alerts_api_crud_and_on_demand_check() -> None:
+def test_alerts_api_crud_owner_isolation_and_on_demand_check() -> None:
     clock = FrozenClock(datetime(2026, 11, 24, 2, 0, tzinfo=UTC))
+    bundle = build_state(StateSettings(backend=StateBackend.MEMORY), clock=clock)
 
     def cg_handler(request: httpx.Request) -> httpx.Response:
         payload = [
@@ -216,16 +219,23 @@ def test_alerts_api_crud_and_on_demand_check() -> None:
     scheduler = ResearchScheduler(
         engine=object(),
         market_client=cg,
+        state_bundle=bundle,
         clock=clock,
     )
-    api_settings = ApiSettings(api_key_hashes={"admin": hash_key("secret-api-key")})
-    app = create_app(object(), api_settings, scheduler=scheduler)
-    headers = {"X-API-Key": "secret-api-key"}
+    api_settings = ApiSettings(
+        api_key_hashes={
+            "admin": hash_key("secret-api-key"),
+            "analyst": hash_key("analyst-api-key"),
+        }
+    )
+    app = create_app(object(), api_settings, state_bundle=bundle, scheduler=scheduler)
+    admin_headers = {"X-API-Key": "secret-api-key"}
+    analyst_headers = {"X-API-Key": "analyst-api-key"}
 
     with TestClient(app) as client:
         create_resp = client.post(
             "/v1/alerts",
-            headers=headers,
+            headers=admin_headers,
             json={
                 "rule_id": "sol-breakout",
                 "coin_id": "solana",
@@ -236,18 +246,109 @@ def test_alerts_api_crud_and_on_demand_check() -> None:
         )
         assert create_resp.status_code == 200
         assert create_resp.json()["rule_id"] == "sol-breakout"
+        assert create_resp.json()["owner"] == "admin"
 
-        list_resp = client.get("/v1/alerts", headers=headers)
+        # Analyst cannot see or delete admin's alert rule
+        analyst_list = client.get("/v1/alerts", headers=analyst_headers)
+        assert analyst_list.status_code == 200
+        assert analyst_list.json() == []
+
+        analyst_del = client.delete("/v1/alerts/sol-breakout", headers=analyst_headers)
+        assert analyst_del.status_code == 404
+
+        list_resp = client.get("/v1/alerts", headers=admin_headers)
         assert list_resp.status_code == 200
         assert len(list_resp.json()) == 1
 
-        check_resp = client.post("/v1/alerts/check", headers=headers)
+        check_resp = client.post("/v1/alerts/check", headers=admin_headers)
         assert check_resp.status_code == 200
         events = check_resp.json()
         assert len(events) == 1
         assert events[0]["coin_id"] == "solana"
         assert events[0]["observed_value"] == 240.0
 
-        del_resp = client.delete("/v1/alerts/sol-breakout", headers=headers)
+        del_resp = client.delete("/v1/alerts/sol-breakout", headers=admin_headers)
         assert del_resp.status_code == 200
         assert del_resp.json()["deleted"] is True
+
+
+async def test_scheduler_digest_lease_ttl_backoff_and_legacy_migration() -> None:
+    clock = FrozenClock(datetime(2026, 11, 24, 2, 0, tzinfo=UTC))
+    bundle = build_state(StateSettings(backend=StateBackend.MEMORY), clock=clock)
+
+    # Seed legacy scheduler:rules cache blob
+    legacy_rule = AlertRule(
+        rule_id="legacy-btc",
+        coin_id="bitcoin",
+        operator=AlertOperator.PRICE_GT,
+        threshold=90000.0,
+        owner="default",
+    )
+    await bundle.cache.put(
+        CacheEntry(
+            key="scheduler:rules",
+            cache_class=CacheClass.DAILY_CHART,
+            value={"legacy-btc": legacy_rule.model_dump(mode="json")},
+            fetched_at=clock.now(),
+            source="scheduler",
+        ),
+        retain_s=86400,
+    )
+
+    class FailingEngine:
+        settings = type("S", (), {"agent_overall_timeout": 240})()
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def arun(self, *_args: Any, **_kwargs: Any) -> AgentResult:
+            self.calls += 1
+            raise RuntimeError("LLM overloaded")
+
+    cg_http = create_async_client(
+        base_url=AsyncCoinGeckoClient.BASE_URL,
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=[])),
+    )
+    cg = AsyncCoinGeckoClient(http_client=cg_http, cache_ttl=0, clock=clock)
+    engine = FailingEngine()
+    scheduler = ResearchScheduler(
+        engine=engine,
+        market_client=cg,
+        state_bundle=bundle,
+        clock=clock,
+    )
+    schedule = DigestSchedule(
+        digest_id="failing-digest",
+        query="Ringkasan pasar",
+        interval_s=3600,
+    )
+    scheduler.upsert_digest(schedule)
+
+    try:
+        # 1. Legacy rule migration into RuleStore
+        migrated = await scheduler.alist_rules()
+        assert [r.rule_id for r in migrated] == ["legacy-btc"]
+
+        # 2. Lease TTL matches overall_timeout + 30 = 270s
+        assert scheduler._digest_lease_ttl_s() == 270
+
+        # 3. First failure sets 60s exponential backoff
+        await scheduler.tick_once()
+        assert engine.calls == 1
+
+        # 30s later -> still backed off
+        clock.advance(30.0)
+        await scheduler.tick_once()
+        assert engine.calls == 1
+
+        # 35s later (total 65s > 60s) -> retries once, fails again, backs off 120s
+        clock.advance(35.0)
+        await scheduler.tick_once()
+        assert engine.calls == 2
+
+        clock.advance(90.0)
+        await scheduler.tick_once()
+        assert engine.calls == 2
+    finally:
+        await cg.aclose()
+        await cg_http.aclose()

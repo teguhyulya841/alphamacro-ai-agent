@@ -104,4 +104,9 @@ def test_bot_and_api_settings_parse_csv_env(monkeypatch: pytest.MonkeyPatch) -> 
     valid_hash = "a" * 64
     monkeypatch.setenv("API_KEY_HASHES", f"client1:{valid_hash}")
     api_cfg = ApiSettings.from_env(load_env=False)
-    assert api_cfg.api_key_hashes == {"client1": valid_hash}
+    assert set(api_cfg.api_key_hashes) == {"client1"}
+    assert api_cfg.api_key_hashes["client1"].digest == valid_hash
+    assert api_cfg.api_key_hashes["client1"].scopes == frozenset(
+        {"read", "write", "admin"}
+    )
+    assert api_cfg.api_key_hashes["client1"].expires_at is None

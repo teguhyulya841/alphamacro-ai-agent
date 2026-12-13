@@ -1,7 +1,8 @@
-"""Redis persistent adapters for CacheStore, RateLimiter, and LockManager."""
+"""Redis persistent adapters for CacheStore, RateLimiter, LockManager & stores."""
 
 from __future__ import annotations
 
+import builtins
 import json
 import logging
 import math
@@ -13,11 +14,15 @@ from pydantic import ValidationError
 
 from alphamacro.infra.state.memory import (
     MemoryCacheStore,
+    MemoryConversationStore,
     MemoryLockManager,
     MemoryRateLimiter,
+    MemoryRuleStore,
 )
 from alphamacro.models import (
+    AlertRule,
     CacheEntry,
+    ChatTurn,
     DegradedMode,
     Lease,
     RateDecision,
@@ -241,3 +246,204 @@ class RedisLockManager:
                 "Redis lock release failed (%s); falling back to memory", exc
             )
             await self._fallback.release(lease)
+
+
+class RedisConversationStore:
+    """Short-term ConversationStore backed by Redis LIST + LTRIM + EXPIRE."""
+
+    def __init__(
+        self,
+        client: Redis | Any,
+        clock: Clock,
+        *,
+        prefix: str = "amc:v1:",
+        degraded_mode: DegradedMode = DegradedMode.FAIL_OPEN,
+    ) -> None:
+        self._client = client
+        self._clock = clock
+        self._prefix = prefix
+        self._degraded = degraded_mode
+        self._fallback = MemoryConversationStore(clock, prefix=prefix)
+
+    def _full_key(self, user_key: str) -> str:
+        return f"{self._prefix}conv:{user_key}"
+
+    async def append(
+        self,
+        user_key: str,
+        turn: ChatTurn,
+        *,
+        max_turns: int = 8,
+        ttl_s: int = 1800,
+    ) -> None:
+        full_key = self._full_key(user_key)
+        try:
+            if ttl_s <= 0 or max_turns <= 0:
+                await self._client.delete(full_key)
+                return
+            await self._client.rpush(full_key, turn.model_dump_json())
+            await self._client.ltrim(full_key, -max_turns, -1)
+            await self._client.expire(full_key, ttl_s)
+        except Exception as exc:
+            if not _is_redis_error(exc) or self._degraded is DegradedMode.FAIL_CLOSED:
+                raise
+            logger.warning(
+                "Redis conversation append failed (%s); falling back to memory",
+                exc,
+            )
+            await self._fallback.append(
+                user_key, turn, max_turns=max_turns, ttl_s=ttl_s
+            )
+
+    async def recent(self, user_key: str, *, limit: int = 8) -> list[ChatTurn]:
+        if limit <= 0:
+            return []
+        full_key = self._full_key(user_key)
+        try:
+            raw_items = await self._client.lrange(full_key, -limit, -1)
+            turns: list[ChatTurn] = []
+            for raw in raw_items:
+                if isinstance(raw, bytes):
+                    raw = raw.decode("utf-8")
+                try:
+                    turns.append(ChatTurn.model_validate_json(raw))
+                except (ValidationError, ValueError, TypeError) as exc:
+                    logger.warning(
+                        "Skipping corrupt conversation turn for key=%s (%s)",
+                        full_key,
+                        exc,
+                    )
+        except Exception as exc:
+            if not _is_redis_error(exc) or self._degraded is DegradedMode.FAIL_CLOSED:
+                raise
+            logger.warning(
+                "Redis conversation recent failed (%s); falling back to memory",
+                exc,
+            )
+            return await self._fallback.recent(user_key, limit=limit)
+        else:
+            return turns
+
+    async def clear(self, user_key: str) -> None:
+        full_key = self._full_key(user_key)
+        try:
+            await self._client.delete(full_key)
+        except Exception as exc:
+            if not _is_redis_error(exc) or self._degraded is DegradedMode.FAIL_CLOSED:
+                raise
+            logger.warning(
+                "Redis conversation clear failed (%s); falling back to memory",
+                exc,
+            )
+            await self._fallback.clear(user_key)
+
+
+class RedisRuleStore:
+    """Persistent owner-scoped AlertRule store backed by Redis HASH without TTL."""
+
+    def __init__(
+        self,
+        client: Redis | Any,
+        clock: Clock,
+        *,
+        prefix: str = "amc:v1:",
+        degraded_mode: DegradedMode = DegradedMode.FAIL_OPEN,
+    ) -> None:
+        self._client = client
+        self._clock = clock
+        self._prefix = prefix
+        self._degraded = degraded_mode
+        self._fallback = MemoryRuleStore(prefix=prefix)
+
+    def _owner_key(self, owner: str) -> str:
+        return f"{self._prefix}rules:{owner}"
+
+    def _owners_index_key(self) -> str:
+        return f"{self._prefix}rules_owners"
+
+    async def upsert(self, rule: AlertRule, *, max_rules: int = 200) -> AlertRule:
+        owner_key = self._owner_key(rule.owner)
+        try:
+            exists = await self._client.hexists(owner_key, rule.rule_id)
+            if not exists:
+                count = int(await self._client.hlen(owner_key))
+                if count >= max_rules:
+                    raise ValueError(
+                        f"Maximum number of alert rules ({max_rules}) "
+                        "reached for owner."
+                    )
+            await self._client.hset(owner_key, rule.rule_id, rule.model_dump_json())
+            await self._client.sadd(self._owners_index_key(), rule.owner)
+        except ValueError:
+            raise
+        except Exception as exc:
+            if not _is_redis_error(exc) or self._degraded is DegradedMode.FAIL_CLOSED:
+                raise
+            logger.warning("Redis rule upsert failed (%s); falling back to memory", exc)
+            return await self._fallback.upsert(rule, max_rules=max_rules)
+        else:
+            return rule
+
+    async def delete(self, owner: str, rule_id: str) -> bool:
+        owner_key = self._owner_key(owner)
+        try:
+            deleted = int(await self._client.hdel(owner_key, rule_id))
+            if int(await self._client.hlen(owner_key)) == 0:
+                await self._client.srem(self._owners_index_key(), owner)
+        except Exception as exc:
+            if not _is_redis_error(exc) or self._degraded is DegradedMode.FAIL_CLOSED:
+                raise
+            logger.warning("Redis rule delete failed (%s); falling back to memory", exc)
+            return await self._fallback.delete(owner, rule_id)
+        else:
+            return deleted > 0
+
+    async def list(self, owner: str) -> builtins.list[AlertRule]:
+        owner_key = self._owner_key(owner)
+        try:
+            raw_map = await self._client.hgetall(owner_key)
+            rules: builtins.list[AlertRule] = []
+            for raw_id, raw_val in raw_map.items():
+                rid = (
+                    raw_id.decode("utf-8") if isinstance(raw_id, bytes) else str(raw_id)
+                )
+                val = (
+                    raw_val.decode("utf-8")
+                    if isinstance(raw_val, bytes)
+                    else str(raw_val)
+                )
+                try:
+                    rules.append(AlertRule.model_validate_json(val))
+                except (ValidationError, ValueError, TypeError):
+                    logger.warning(
+                        "Skipping corrupt Redis alert rule %r for owner %r",
+                        rid,
+                        owner,
+                    )
+        except Exception as exc:
+            if not _is_redis_error(exc) or self._degraded is DegradedMode.FAIL_CLOSED:
+                raise
+            logger.warning("Redis rule list failed (%s); falling back to memory", exc)
+            return await self._fallback.list(owner)
+        else:
+            return rules
+
+    async def list_all(self) -> builtins.list[AlertRule]:
+        try:
+            raw_owners = await self._client.smembers(self._owners_index_key())
+            owners = sorted(
+                o.decode("utf-8") if isinstance(o, bytes) else str(o)
+                for o in raw_owners
+            )
+            all_rules: builtins.list[AlertRule] = []
+            for owner in owners:
+                all_rules.extend(await self.list(owner))
+        except Exception as exc:
+            if not _is_redis_error(exc) or self._degraded is DegradedMode.FAIL_CLOSED:
+                raise
+            logger.warning(
+                "Redis rule list_all failed (%s); falling back to memory", exc
+            )
+            return await self._fallback.list_all()
+        else:
+            return all_rules

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import signal
 import sys
@@ -12,9 +13,10 @@ from telebot import apihelper
 from telebot.types import BotCommand
 
 from alphamacro import __version__
-from alphamacro.config import BotSettings, Settings
+from alphamacro.config import BotSettings, Settings, StateSettings
 from alphamacro.engine import AlphaMacroEngine
 from alphamacro.exceptions import ConfigurationError
+from alphamacro.infra.state import build_state
 from alphamacro.logging_config import configure_logging
 from alphamacro.telegram_bot.handlers import BotController
 
@@ -41,13 +43,18 @@ def main() -> int:
     try:
         settings = Settings.from_env()
         bot_settings = BotSettings.from_env()
+        state_settings = StateSettings.from_env()
     except ConfigurationError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
 
     configure_logging(
         settings.log_level,
-        secrets=(*settings.secrets(), *bot_settings.secrets()),
+        secrets=(
+            *settings.secrets(),
+            *bot_settings.secrets(),
+            *state_settings.secrets(),
+        ),
         json_logs=settings.log_format == "json",
     )
 
@@ -55,7 +62,8 @@ def main() -> int:
     apihelper.CONNECT_TIMEOUT = 20
     apihelper.READ_TIMEOUT = 45
 
-    engine = AlphaMacroEngine(settings)
+    state_bundle = build_state(state_settings)
+    engine = AlphaMacroEngine(settings, state_bundle=state_bundle)
     bot = build_bot(engine, bot_settings)
 
     try:
@@ -63,6 +71,7 @@ def main() -> int:
             [
                 BotCommand("start", "Mulai"),
                 BotCommand("help", "Bantuan"),
+                BotCommand("reset", "Hapus riwayat percakapan"),
                 BotCommand("about", "Tentang bot & privasi"),
             ]
         )
@@ -87,6 +96,10 @@ def main() -> int:
     finally:
         bot.stop_polling()
         engine.close()
+        try:
+            asyncio.run(state_bundle.aclose())
+        except Exception:
+            logger.debug("Error closing state bundle", exc_info=True)
     return 0
 
 

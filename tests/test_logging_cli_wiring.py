@@ -119,4 +119,4 @@ def test_build_bot_registers_handlers(settings):
     engine = AlphaMacroEngine(settings)
     bot_settings = BotSettings(telegram_token="123456789:" + "A" * 35)
     bot = build_bot(engine, bot_settings)
-    assert len(bot.message_handlers) == 5
+    assert len(bot.message_handlers) == 6

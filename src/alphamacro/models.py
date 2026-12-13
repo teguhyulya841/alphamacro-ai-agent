@@ -123,6 +123,14 @@ class Lease(Frozen):
     expires_at: AwareDatetime
 
 
+class ChatTurn(Frozen):
+    """Single redacted conversational turn stored in short-term bot memory."""
+
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=2000)
+    created_at: AwareDatetime
+
+
 class VenueQuote(Frozen):
     """Spot price quote fetched from a secondary exchange venue."""
 
@@ -221,6 +229,12 @@ class AlertRule(Frozen):
     cooldown_s: PositiveInt = 3600
     enabled: bool = True
     label: str = ""
+    owner: str = Field(
+        default="default",
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9._-]+$",
+    )
 
 
 class AlertEvent(Frozen):

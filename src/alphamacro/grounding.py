@@ -27,6 +27,28 @@ _MONTHS = (
     "desember|january|february|march|may|june|july|august|october|december|"
     "jan|feb|mar|apr|jun|jul|agu|aug|sep|sept|okt|oct|nov|des|dec"
 )
+_INDICATOR_NAMES = (
+    r"(?:RSI|SMA|EMA|WMA|VWMA|HMA|DEMA|TEMA|MA|ATR|ADX|CCI|MFI|ROC|OBV|"
+    r"MACD|Bollinger(?:\s+Bands)?|BB|Stochastic|Stoch|Ichimoku|Keltner)"
+)
+_INDICATOR_PAREN_PARAM_RE = re.compile(
+    rf"\b{_INDICATOR_NAMES}\s*\(\s*\d{{1,3}}(?:\s*,\s*\d{{1,3}}){{0,3}}\s*\)",
+    re.I,
+)
+_INDICATOR_INLINE_PARAM_RE = re.compile(
+    rf"\b{_INDICATOR_NAMES}[\s_-]+\d{{1,3}}(?:\s*,\s*\d{{1,3}}){{1,3}}\b"
+    rf"(?!\s*%|\.\d|,\d)"
+    rf"|\b{_INDICATOR_NAMES}[\s_-]+\d{{1,3}}\b(?!\s*%|\.\d|,\d)",
+    re.I,
+)
+_TIMEFRAME_LABEL_RE = re.compile(
+    r"\b(?:timeframe|time\s*frame|tf)\s*[:=-]?\s*\d{1,3}\s*"
+    r"(?:m|min|menit|h|jam|d|hari|w|minggu|mo|bulan)\b",
+    re.I,
+)
+_TIMEFRAME_TOKEN_RE = re.compile(
+    r"(?<![$€£\w.])(?:(?:1|3|5|15|30|45)m|\d{1,2}[hHdDwW])\b"
+)
 _URL_RE = re.compile(r"https?://\S+")
 _MD_LINK_RE = re.compile(r"\[[^\]]*\]\([^)]*\)")
 _TIME_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b")
@@ -134,7 +156,17 @@ def _parse_number(num: str) -> list[tuple[float, int]]:
 
 
 def _clean(text: str) -> str:
-    for pattern in (_MD_LINK_RE, _URL_RE, _ISO_DATE_RE, _TEXT_DATE_RE, _TIME_RE):
+    for pattern in (
+        _MD_LINK_RE,
+        _URL_RE,
+        _ISO_DATE_RE,
+        _TEXT_DATE_RE,
+        _TIME_RE,
+        _INDICATOR_PAREN_PARAM_RE,
+        _INDICATOR_INLINE_PARAM_RE,
+        _TIMEFRAME_LABEL_RE,
+        _TIMEFRAME_TOKEN_RE,
+    ):
         text = pattern.sub(" ", text)
     return _LIST_MARKER_RE.sub("", text)
 

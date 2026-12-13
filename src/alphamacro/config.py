@@ -18,13 +18,17 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from alphamacro.api.auth import (
+    KEY_HASH_RE,
+    ApiKeyRecord,
+    parse_api_key_entry,
+)
 from alphamacro.exceptions import ConfigurationError
 from alphamacro.models import DegradedMode, StateBackend
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 _TELEGRAM_TOKEN_RE = re.compile(r"^\d+:[\w-]{20,}$")
-_KEY_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 _UNSET: Any = object()
 
 
@@ -36,7 +40,7 @@ def _empty_to_none(value: Any) -> Any:
 
 
 def _raise_config_error(exc: ValidationError, env_names: dict[str, str]) -> NoReturn:
-    """Convert Pydantic ValidationError into ConfigurationError
+    """Convert Pydantic ValidationError into ConfigurationError.
     Does not echo inputs."""
     missing: list[str] = []
     details: list[str] = []
@@ -77,27 +81,39 @@ def _parse_allowed_ids(value: Any) -> frozenset[int]:
     raise ValueError("Invalid TELEGRAM_ALLOWED_USER_IDS format.")
 
 
-def _parse_api_key_hashes(value: Any) -> dict[str, str]:
+def _parse_api_key_hashes(value: Any) -> dict[str, ApiKeyRecord]:
     if isinstance(value, dict):
-        return {str(k).strip(): str(v).strip().lower() for k, v in value.items()}
+        parsed_dict: dict[str, ApiKeyRecord] = {}
+        for k, v in value.items():
+            clean_name = str(k).strip()
+            if isinstance(v, ApiKeyRecord):
+                parsed_dict[clean_name] = v
+            else:
+                clean_digest = str(v).strip().lower()
+                if not clean_name or not KEY_HASH_RE.match(clean_digest):
+                    raise ValueError(
+                        "API_KEY_HASHES must look like "
+                        "'name:sha256hex[:scope][:expiry]'."
+                    )
+                parsed_dict[clean_name] = ApiKeyRecord(
+                    name=clean_name, digest=clean_digest
+                )
+        if not parsed_dict:
+            raise ValueError("API_KEY_HASHES contains no keys.")
+        return parsed_dict
+
     if not isinstance(value, str) or not value.strip():
         raise ValueError("API_KEY_HASHES must not be empty.")
-    hashes: dict[str, str] = {}
+    records: dict[str, ApiKeyRecord] = {}
     for item in value.split(","):
         item = item.strip()
         if not item:
             continue
-        name, sep, digest = item.partition(":")
-        clean_name = name.strip()
-        clean_digest = digest.strip().lower()
-        if not sep or not clean_name or not _KEY_HASH_RE.match(clean_digest):
-            raise ValueError(
-                "API_KEY_HASHES must look like 'name:sha256hex[,name2:sha256hex]'."
-            )
-        hashes[clean_name] = clean_digest
-    if not hashes:
+        rec = parse_api_key_entry(item)
+        records[rec.name] = rec
+    if not records:
         raise ValueError("API_KEY_HASHES contains no keys.")
-    return hashes
+    return records
 
 
 class Settings(BaseSettings):
@@ -284,6 +300,24 @@ class BotSettings(BaseSettings):
         ge=1,
         validation_alias=AliasChoices("max_concurrent_jobs", "BOT_MAX_CONCURRENT_JOBS"),
     )
+    # Short-term conversation memory settings (Fase 2).
+    conversation_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("conversation_enabled", "CONVERSATION_ENABLED"),
+    )
+    conversation_max_turns: int = Field(
+        default=8,
+        ge=1,
+        le=50,
+        validation_alias=AliasChoices(
+            "conversation_max_turns", "CONVERSATION_MAX_TURNS"
+        ),
+    )
+    conversation_ttl_s: int = Field(
+        default=1800,
+        ge=60,
+        validation_alias=AliasChoices("conversation_ttl_s", "CONVERSATION_TTL_S"),
+    )
 
     def __init__(
         self,
@@ -291,6 +325,9 @@ class BotSettings(BaseSettings):
         allowed_user_ids: frozenset[int] | set[int] | list[int] | str = _UNSET,
         rate_limit_per_minute: int = _UNSET,
         max_concurrent_jobs: int = _UNSET,
+        conversation_enabled: bool = _UNSET,
+        conversation_max_turns: int = _UNSET,
+        conversation_ttl_s: int = _UNSET,
         **data: Any,
     ) -> None:
         if telegram_token is not _UNSET:
@@ -301,6 +338,12 @@ class BotSettings(BaseSettings):
             data.setdefault("rate_limit_per_minute", rate_limit_per_minute)
         if max_concurrent_jobs is not _UNSET:
             data.setdefault("max_concurrent_jobs", max_concurrent_jobs)
+        if conversation_enabled is not _UNSET:
+            data.setdefault("conversation_enabled", conversation_enabled)
+        if conversation_max_turns is not _UNSET:
+            data.setdefault("conversation_max_turns", conversation_max_turns)
+        if conversation_ttl_s is not _UNSET:
+            data.setdefault("conversation_ttl_s", conversation_ttl_s)
         super().__init__(**data)
 
     @classmethod
@@ -328,7 +371,7 @@ class ApiSettings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", populate_by_name=True)
 
     api_key_hashes: Annotated[
-        dict[str, str],
+        dict[str, ApiKeyRecord],
         NoDecode,
         BeforeValidator(_parse_api_key_hashes),
         Field(repr=False),
@@ -349,6 +392,11 @@ class ApiSettings(BaseSettings):
             "API_MAX_CONCURRENT_REQUESTS",
         ),
     )
+    request_timeout_s: float = Field(
+        default=300.0,
+        gt=0.0,
+        validation_alias=AliasChoices("request_timeout_s", "API_REQUEST_TIMEOUT_S"),
+    )
     host: str = Field(
         default="127.0.0.1",
         validation_alias=AliasChoices("host", "API_HOST"),
@@ -362,9 +410,10 @@ class ApiSettings(BaseSettings):
 
     def __init__(
         self,
-        api_key_hashes: dict[str, str] | str = _UNSET,
+        api_key_hashes: dict[str, str | ApiKeyRecord] | str = _UNSET,
         rate_limit_per_minute: int = _UNSET,
         max_concurrent_requests: int = _UNSET,
+        request_timeout_s: float = _UNSET,
         host: str = _UNSET,
         port: int = _UNSET,
         **data: Any,
@@ -375,6 +424,8 @@ class ApiSettings(BaseSettings):
             data.setdefault("rate_limit_per_minute", rate_limit_per_minute)
         if max_concurrent_requests is not _UNSET:
             data.setdefault("max_concurrent_requests", max_concurrent_requests)
+        if request_timeout_s is not _UNSET:
+            data.setdefault("request_timeout_s", request_timeout_s)
         if host is not _UNSET:
             data.setdefault("host", host)
         if port is not _UNSET:

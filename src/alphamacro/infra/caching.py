@@ -17,6 +17,7 @@ from alphamacro.models import (
     Freshness,
     FreshnessPolicy,
 )
+from alphamacro.observability import METRICS
 from alphamacro.ports import CacheStore, Clock, LockManager
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,9 @@ class CachingFeed:
         if entry is not None:
             state = entry.freshness(active_policy, now)
             if state is Freshness.FRESH:
+                METRICS.record_cache_outcome(
+                    cache_class=cache_class.value, outcome="hit"
+                )
                 return CachedPayload(
                     value=entry.value,
                     freshness=Freshness.FRESH,
@@ -83,6 +87,9 @@ class CachingFeed:
                     from_cache=True,
                 )
             if state is Freshness.STALE:
+                METRICS.record_cache_outcome(
+                    cache_class=cache_class.value, outcome="stale_hit"
+                )
                 self._schedule_background_refresh(
                     key=key,
                     cache_class=cache_class,
@@ -97,6 +104,7 @@ class CachingFeed:
                     from_cache=True,
                 )
 
+        METRICS.record_cache_outcome(cache_class=cache_class.value, outcome="miss")
         return await self._coalesced_fetch(
             key=key,
             cache_class=cache_class,
@@ -240,6 +248,9 @@ class CachingFeed:
                 stale_fallback is not None
                 and stale_fallback.age_s(now) <= policy.stale_ttl_s
             ):
+                METRICS.record_cache_outcome(
+                    cache_class=cache_class.value, outcome="stale_fallback"
+                )
                 logger.warning(
                     "Upstream failed for key=%s (%s); serving stale (age=%.1fs)",
                     key,
@@ -252,6 +263,7 @@ class CachingFeed:
                     fetched_at=stale_fallback.fetched_at,
                     from_cache=True,
                 )
+            METRICS.record_cache_outcome(cache_class=cache_class.value, outcome="error")
             if isinstance(exc, MarketDataError):
                 raise
             raise MarketDataError(
