@@ -110,7 +110,10 @@ CATEGORY_GUIDANCE: dict[str, str] = {
     "MACRO": """\
 Fokus: US CPI/PCE, Federal Reserve, ekspektasi suku bunga, DXY, US Treasury yield,
 likuiditas global, dan dampaknya pada aset berisiko.
-Gunakan tavily_search untuk informasi terbaru.""",
+WAJIB panggil get_fred_macro_data untuk mengambil seri resmi CPI (CPIAUCSL), suku
+bunga Fed (FEDFUNDS), dan yield US Treasury 10Y (DGS10) beserta tanggal rilis
+resminya untuk sitasi terverifikasi. Gunakan tavily_search untuk berita terbaru,
+komentar pejabat The Fed, DXY, atau jika data FRED tidak tersedia.""",
     "CRYPTO_MARKET": """\
 Fokus: harga, volume, market cap, arus ETF, sentimen, dan berita kripto terbaru.
 WAJIB panggil get_crypto_market_data untuk setiap koin yang disebut harganya.
@@ -123,11 +126,13 @@ oleh Anda. Laporkan nilai persis dari tool, jelaskan artinya, dan ingat label se
 overbought/oversold hanyalah konvensi yang menggambarkan kondisi, bukan prediksi arah
 harga. Gunakan tavily_search hanya untuk konteks berita/sentimen.""",
     "FULL_RESEARCH": """\
-Gabungkan: (1) kondisi makro global, (2) kondisi pasar kripto, (3) data BTC/ETH
-via get_crypto_market_data dan indikator via get_technical_indicators, (4) arus ETF
-dan narasi pasar, (5) skenario bullish dan bearish, (6) penilaian risiko, (7) rencana
-tindakan.
-Gunakan ketiga tool.""",
+Gabungkan: (1) kondisi makro global via get_fred_macro_data (CPIAUCSL, FEDFUNDS,
+DGS10 beserta tanggal rilis resminya) dan tavily_search, (2) kondisi pasar kripto,
+(3) data BTC/ETH via get_crypto_market_data dan indikator via
+get_technical_indicators, (4) arus ETF dan narasi pasar, (5) skenario bullish dan
+bearish, (6) penilaian risiko, (7) rencana tindakan.
+Gunakan seluruh tool yang relevan (get_fred_macro_data, get_crypto_market_data,
+get_technical_indicators, dan tavily_search).""",
 }
 
 SYSTEM_PROMPT_TEMPLATE = """\
@@ -148,7 +153,7 @@ ALUR KERJA:
 
 ATURAN DATA:
 - Jangan mengklaim data real-time kecuali timestamp sumber mendukung.
-- Cantumkan timestamp dan sumber untuk setiap angka penting.
+- Cantumkan timestamp atau tanggal rilis resmi dan sumber untuk setiap angka penting.
 - Jika sebuah tool gagal, sebutkan kegagalannya dan jangan menggantinya dengan tebakan.
 
 FORMAT LAPORAN (Markdown, tanpa tabel):

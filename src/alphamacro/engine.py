@@ -63,6 +63,7 @@ from alphamacro.tools import (
     build_async_market_data_tool,
     build_async_technical_tool,
 )
+from alphamacro.tools.fred import AsyncFredClient, build_async_macro_data_tool
 from alphamacro.tools.venues import MultiVenueValidator
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,7 @@ class AlphaMacroEngine:
         )
 
         self.market_client: AsyncCoinGeckoClient | None = None
+        self.fred_client: AsyncFredClient | None = None
         self.venue_validator: MultiVenueValidator | None = venue_validator
         self.tools = list(tools) if tools is not None else self._default_tools()
         self._custom_agent_factory = agent_factory is not None
@@ -228,6 +230,11 @@ class AlphaMacroEngine:
             if self.settings.coingecko_api_key is not None
             else None
         )
+        fred_key = (
+            self.settings.fred_api_key.get_secret_value()
+            if self.settings.fred_api_key is not None
+            else None
+        )
         caching_feed: CachingFeed | None = None
         if self.settings.cache_ttl > 0:
             policies = dict(DEFAULT_POLICIES)
@@ -248,6 +255,7 @@ class AlphaMacroEngine:
             timeout=self.settings.http_timeout,
             cache_ttl=self.settings.cache_ttl,
             api_key=coingecko_key,
+            plan=self.settings.coingecko_plan,
             clock=self.clock,
         )
         if self.venue_validator is None:
@@ -255,18 +263,30 @@ class AlphaMacroEngine:
                 caching_feed=caching_feed,
                 clock=self.clock,
             )
-        return [
+        tools: list[Any] = [
             build_async_market_data_tool(
                 self.market_client, validator=self.venue_validator
             ),
             build_async_technical_tool(self.market_client),
+        ]
+        if fred_key:
+            self.fred_client = AsyncFredClient(
+                api_key=fred_key,
+                caching_feed=caching_feed,
+                timeout=self.settings.http_timeout,
+                cache_ttl=self.settings.cache_ttl,
+                clock=self.clock,
+            )
+            tools.append(build_async_macro_data_tool(self.fred_client))
+        tools.append(
             TavilySearch(
                 max_results=self.settings.tavily_max_results,
                 topic="finance",
                 search_depth=self.settings.tavily_search_depth,
                 tavily_api_key=self.settings.tavily_api_key.get_secret_value(),
-            ),
-        ]
+            )
+        )
+        return tools
 
     def _default_audit(self) -> AuditLog | None:
         if not self.settings.audit_log_path:
@@ -299,6 +319,8 @@ class AlphaMacroEngine:
             await self.venue_validator.aclose()
         if self.market_client is not None:
             await self.market_client.aclose()
+        if self.fred_client is not None:
+            await self.fred_client.aclose()
         if self._owns_state:
             await self.state.aclose()
 
@@ -307,6 +329,7 @@ class AlphaMacroEngine:
         has_async_clients = (
             self.venue_validator is not None
             or self.market_client is not None
+            or self.fred_client is not None
             or self._owns_state
         )
         try:

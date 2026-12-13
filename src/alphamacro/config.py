@@ -135,6 +135,11 @@ class Settings(BaseSettings):
     coingecko_api_key: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = (
         None
     )
+    coingecko_plan: Literal["demo", "pro"] = Field(
+        default="demo",
+        validation_alias=AliasChoices("coingecko_plan", "COINGECKO_PLAN"),
+    )
+    fred_api_key: Annotated[SecretStr | None, BeforeValidator(_empty_to_none)] = None
     # Legacy: kept so existing .env files keep working. No longer used by the
     # engine; use agent_llm_timeout / router_llm_timeout instead.
     llm_timeout: int = Field(default=60, ge=1)
@@ -239,6 +244,16 @@ class Settings(BaseSettings):
     def _normalize_tavily_depth(cls, value: Any) -> Any:
         return value.strip().lower() if isinstance(value, str) else value
 
+    @field_validator("coingecko_plan", mode="before")
+    @classmethod
+    def _normalize_coingecko_plan(cls, value: Any) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "demo"
+        raw = str(value).strip().lower()
+        if raw not in {"demo", "pro"}:
+            raise ValueError("COINGECKO_PLAN must be 'demo' or 'pro'.")
+        return raw
+
     @model_validator(mode="after")
     def _validate_audit_salt(self) -> Self:
         if self.audit_log_path and (
@@ -259,6 +274,7 @@ class Settings(BaseSettings):
                 {
                     "google_api_key": "GOOGLE_API_KEY",
                     "tavily_api_key": "TAVILY_API_KEY",
+                    "coingecko_plan": "COINGECKO_PLAN",
                 },
             )
 
@@ -270,6 +286,7 @@ class Settings(BaseSettings):
             self.coingecko_api_key.get_secret_value()
             if self.coingecko_api_key
             else None,
+            self.fred_api_key.get_secret_value() if self.fred_api_key else None,
             self.audit_salt.get_secret_value() if self.audit_salt else None,
         )
         return tuple(s for s in candidates if s)

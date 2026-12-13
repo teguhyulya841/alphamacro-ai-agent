@@ -10,7 +10,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import requests
@@ -41,6 +41,28 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _COIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9\-]{0,63}$")
+COINGECKO_DEMO_BASE_URL = "https://api.coingecko.com/api/v3"
+COINGECKO_PRO_BASE_URL = "https://pro-api.coingecko.com/api/v3"
+
+
+def resolve_coingecko_config(
+    plan: str = "demo",
+    api_key: str | None = None,
+) -> tuple[str, dict[str, str]]:
+    """Return ``(base_url, auth_headers)`` for the configured CoinGecko plan."""
+    normalized = (plan or "demo").strip().lower()
+    if normalized not in {"demo", "pro"}:
+        raise ValueError(
+            f"Unsupported CoinGecko plan '{plan}'. Expected 'demo' or 'pro'."
+        )
+    base_url = (
+        COINGECKO_PRO_BASE_URL if normalized == "pro" else COINGECKO_DEMO_BASE_URL
+    )
+    headers: dict[str, str] = {}
+    if api_key:
+        header_name = "x-cg-pro-api-key" if normalized == "pro" else "x-cg-demo-api-key"
+        headers[header_name] = api_key
+    return base_url, headers
 
 
 @dataclass(frozen=True)
@@ -125,7 +147,9 @@ def build_market_observation(
 class AsyncCoinGeckoClient:
     """Async CoinGecko client delegating caching & coalescing to CachingFeed."""
 
-    BASE_URL = "https://api.coingecko.com/api/v3"
+    BASE_URL = COINGECKO_DEMO_BASE_URL
+    DEMO_BASE_URL = COINGECKO_DEMO_BASE_URL
+    PRO_BASE_URL = COINGECKO_PRO_BASE_URL
 
     def __init__(
         self,
@@ -135,6 +159,7 @@ class AsyncCoinGeckoClient:
         timeout: int = 15,
         cache_ttl: int = 60,
         api_key: str | None = None,
+        plan: Literal["demo", "pro"] | str = "demo",
         clock: Clock | None = None,
     ) -> None:
         self._timeout = timeout
@@ -142,19 +167,20 @@ class AsyncCoinGeckoClient:
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._owns_client = http_client is None
 
-        headers: dict[str, str] = {}
-        if api_key:
-            headers["x-cg-demo-api-key"] = api_key
+        base_url, headers = resolve_coingecko_config(plan, api_key)
+        self._plan = (plan or "demo").strip().lower()
+        self._base_url = base_url
 
-        self._client = (
-            http_client
-            if http_client is not None
-            else create_async_client(
-                base_url=self.BASE_URL,
+        if http_client is not None:
+            if headers:
+                http_client.headers.update(headers)
+            self._client = http_client
+        else:
+            self._client = create_async_client(
+                base_url=base_url,
                 timeout_s=float(timeout),
                 headers=headers,
             )
-        )
 
         if caching_feed is not None:
             self._feed: CachingFeed | None = caching_feed
@@ -177,6 +203,14 @@ class AsyncCoinGeckoClient:
     @property
     def clock(self) -> Clock:
         return self._clock
+
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    @property
+    def plan(self) -> str:
+        return self._plan
 
     @classmethod
     def normalize_coin_id(cls, coin_id: str) -> str:
@@ -382,7 +416,9 @@ class AsyncCoinGeckoClient:
 class CoinGeckoClient:
     """Legacy synchronous CoinGecko client preserved during migration."""
 
-    BASE_URL = "https://api.coingecko.com/api/v3"
+    BASE_URL = COINGECKO_DEMO_BASE_URL
+    DEMO_BASE_URL = COINGECKO_DEMO_BASE_URL
+    PRO_BASE_URL = COINGECKO_PRO_BASE_URL
     _COIN_ID_RE = _COIN_ID_RE
 
     def __init__(
@@ -390,11 +426,16 @@ class CoinGeckoClient:
         timeout: int = 15,
         cache_ttl: int = 60,
         api_key: str | None = None,
+        plan: Literal["demo", "pro"] | str = "demo",
     ) -> None:
         self._timeout = timeout
         self._cache_ttl = cache_ttl
         self._cache: dict[str, tuple[float, Any]] = {}
         self._lock = threading.Lock()
+
+        base_url, auth_headers = resolve_coingecko_config(plan, api_key)
+        self._plan = (plan or "demo").strip().lower()
+        self._base_url = base_url
 
         retry = Retry(
             total=3,
@@ -411,8 +452,8 @@ class CoinGeckoClient:
                 "user-agent": f"alphamacro-crypto/{__version__}",
             }
         )
-        if api_key:
-            self._session.headers["x-cg-demo-api-key"] = api_key
+        if auth_headers:
+            self._session.headers.update(auth_headers)
 
     def close(self) -> None:
         """Close the underlying HTTP session."""
@@ -451,7 +492,7 @@ class CoinGeckoClient:
             return cached
         try:
             response = self._session.get(
-                f"{self.BASE_URL}{path}", params=params, timeout=self._timeout
+                f"{self._base_url}{path}", params=params, timeout=self._timeout
             )
             response.raise_for_status()
             payload = response.json()
