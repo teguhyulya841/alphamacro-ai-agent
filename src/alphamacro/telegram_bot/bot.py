@@ -23,6 +23,12 @@ from alphamacro.telegram_bot.handlers import BotController
 logger = logging.getLogger("alphamacro.bot")
 
 
+def _access_mode(settings: BotSettings) -> str:
+    if settings.allowed_user_ids:
+        return "restricted"
+    return "public" if settings.allow_public else "fail-closed"
+
+
 def build_bot(engine: AlphaMacroEngine, settings: BotSettings) -> telebot.TeleBot:
     """Create a TeleBot with all handlers registered."""
     bot = telebot.TeleBot(
@@ -86,8 +92,10 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, _shutdown)
 
-    restricted = "restricted" if bot_settings.allowed_user_ids else "public"
-    logger.info("AlphaMacro-Crypto bot v%s online (%s access)", __version__, restricted)
+    access_mode = _access_mode(bot_settings)
+    logger.info(
+        "AlphaMacro-Crypto bot v%s online (%s access)", __version__, access_mode
+    )
     try:
         # Request timeout must be well above the server-side long-poll time.
         bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=15)

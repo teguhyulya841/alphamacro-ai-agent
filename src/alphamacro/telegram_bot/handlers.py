@@ -21,10 +21,13 @@ from telebot.apihelper import ApiTelegramException
 from telebot.types import LinkPreviewOptions
 
 from alphamacro import __version__
+from alphamacro.clock import SystemClock
 from alphamacro.compliance import scan_input
 from alphamacro.config import BotSettings
 from alphamacro.exceptions import InvalidQueryError
-from alphamacro.models import ChatTurn, RouteQuery
+from alphamacro.infra.state.memory import MemoryRateLimiter
+from alphamacro.models import ChatTurn, RateRule, RouteQuery
+from alphamacro.ports import RateLimiter
 from alphamacro.telegram_bot.formatting import (
     render_and_split_telegram_html,
     render_trust_badge,
@@ -44,6 +47,7 @@ _TRANSIENT_NETWORK_ERRORS = (
 )
 _MAX_USER_TURN_CHARS = 500
 _MAX_ASSISTANT_TURN_CHARS = 300
+_DAILY_QUOTA_WINDOW_S = 86_400
 
 
 def _supports_kwarg(fn: Any, kwarg: str) -> bool:
@@ -138,6 +142,7 @@ class BotController:
         *,
         max_query_chars: int,
         limiter: SlidingWindowRateLimiter | None = None,
+        daily_limiter: RateLimiter | None = None,
         active_users: ActiveUserRegistry | None = None,
         sleep: Callable[[float], None] = time.sleep,
         retry_delays: tuple[float, ...] = (2.0, 5.0),
@@ -149,10 +154,24 @@ class BotController:
         self._limiter = limiter or SlidingWindowRateLimiter(
             settings.rate_limit_per_minute
         )
+        self._daily_limiter: RateLimiter | None = daily_limiter
+        self._fallback_daily_limiter: RateLimiter | None = None
         self._active = active_users or ActiveUserRegistry()
         self._jobs = threading.BoundedSemaphore(settings.max_concurrent_jobs)
         self._sleep = sleep
         self._retry_delays = retry_delays
+        if not settings.allowed_user_ids:
+            if settings.allow_public:
+                logger.warning(
+                    "BOT_ALLOW_PUBLIC=true with empty TELEGRAM_ALLOWED_USER_IDS; "
+                    "public bot access is active (daily_quota=%d)",
+                    settings.daily_quota,
+                )
+            else:
+                logger.warning(
+                    "BOT_ALLOW_PUBLIC=false with empty TELEGRAM_ALLOWED_USER_IDS; "
+                    "fail-closed mode active, all non-info requests will be rejected"
+                )
 
     # -- registration -----------------------------------------------------
 
@@ -182,7 +201,58 @@ class BotController:
 
     def _is_authorized(self, user_id: int) -> bool:
         allowed = self._settings.allowed_user_ids
-        return not allowed or user_id in allowed
+        if allowed:
+            return user_id in allowed
+        return self._settings.allow_public
+
+    def _get_daily_limiter(self) -> RateLimiter | None:
+        if self._settings.daily_quota <= 0:
+            return None
+        if self._daily_limiter is not None:
+            return self._daily_limiter
+        state = getattr(self._engine, "state", None)
+        state_limiter = getattr(state, "limiter", None) if state is not None else None
+        if state_limiter is not None:
+            return state_limiter
+        if self._fallback_daily_limiter is None:
+            self._fallback_daily_limiter = MemoryRateLimiter(SystemClock())
+        return self._fallback_daily_limiter
+
+    def _enforce_daily_quota(self, chat_id: int, user_id: int) -> bool:
+        limiter = self._get_daily_limiter()
+        if limiter is None:
+            return True
+        rule = RateRule(
+            limit=self._settings.daily_quota,
+            window_s=_DAILY_QUOTA_WINDOW_S,
+        )
+        try:
+            decision = self._run_coro(limiter.check(f"bot:daily:{user_id}", rule))
+        except Exception:
+            logger.warning(
+                "Daily quota check failed for user_id=%s; failing closed",
+                user_id,
+                exc_info=True,
+            )
+            self._send_html(
+                chat_id,
+                "\u26a0\ufe0f Layanan sedang sibuk. Silakan coba lagi nanti.",
+            )
+            return False
+        if not decision.allowed:
+            logger.warning(
+                "Daily quota exceeded user_id=%s limit=%d",
+                user_id,
+                self._settings.daily_quota,
+            )
+            self._send_html(
+                chat_id,
+                "\u26a0\ufe0f Kuota harian Anda telah habis "
+                f"(maksimal {self._settings.daily_quota} permintaan per 24 jam). "
+                "Silakan coba lagi nanti.",
+            )
+            return False
+        return True
 
     def _pseudonymize_user(self, user_id: int) -> str:
         """Derive a stable HMAC user key (matching AuditLog.pseudonymize)."""
@@ -387,6 +457,8 @@ class BotController:
                 )
                 return
             try:
+                if not self._enforce_daily_quota(chat_id, user_id):
+                    return
                 self._process(chat_id, user_id, query)
             finally:
                 self._jobs.release()

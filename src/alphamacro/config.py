@@ -305,6 +305,15 @@ class BotSettings(BaseSettings):
         ge=1,
         validation_alias=AliasChoices("max_concurrent_jobs", "BOT_MAX_CONCURRENT_JOBS"),
     )
+    allow_public: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("allow_public", "BOT_ALLOW_PUBLIC"),
+    )
+    daily_quota: int = Field(
+        default=50,
+        ge=0,
+        validation_alias=AliasChoices("daily_quota", "BOT_DAILY_QUOTA"),
+    )
     # Short-term conversation memory settings (Fase 2).
     conversation_enabled: bool = Field(
         default=True,
@@ -333,6 +342,8 @@ class BotSettings(BaseSettings):
         conversation_enabled: bool = _UNSET,
         conversation_max_turns: int = _UNSET,
         conversation_ttl_s: int = _UNSET,
+        allow_public: bool = _UNSET,
+        daily_quota: int = _UNSET,
         **data: Any,
     ) -> None:
         if telegram_token is not _UNSET:
@@ -349,6 +360,10 @@ class BotSettings(BaseSettings):
             data.setdefault("conversation_max_turns", conversation_max_turns)
         if conversation_ttl_s is not _UNSET:
             data.setdefault("conversation_ttl_s", conversation_ttl_s)
+        if allow_public is not _UNSET:
+            data.setdefault("allow_public", allow_public)
+        if daily_quota is not _UNSET:
+            data.setdefault("daily_quota", daily_quota)
         super().__init__(**data)
 
     @classmethod

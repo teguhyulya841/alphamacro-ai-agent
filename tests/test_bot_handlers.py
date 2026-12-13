@@ -2,10 +2,11 @@ from types import SimpleNamespace
 
 import pytest
 import requests
+from pydantic import ValidationError
 from telebot.apihelper import ApiTelegramException
 
 from alphamacro.config import BotSettings, StateSettings
-from alphamacro.exceptions import InvalidQueryError
+from alphamacro.exceptions import ConfigurationError, InvalidQueryError
 from alphamacro.infra.state import build_state
 from alphamacro.models import (
     AgentResult,
@@ -101,17 +102,31 @@ def make_message(text="harga btc", user_id=42, chat_type="private"):
     )
 
 
-def controller(engine=None, bot=None, allowed=frozenset(), rate=5, max_chars=100):
+def controller(
+    engine=None,
+    bot=None,
+    allowed=frozenset(),
+    rate=5,
+    max_chars=100,
+    *,
+    allow_public=True,
+    daily_quota=50,
+    daily_limiter=None,
+):
     settings = BotSettings(
         telegram_token="x",
         allowed_user_ids=frozenset(allowed),
         rate_limit_per_minute=rate,
+        allow_public=allow_public,
+        daily_quota=daily_quota,
     )
     bot = bot or FakeBot()
     engine = engine or FakeEngine()
     ctrl = BotController(
         bot, engine, settings, max_query_chars=max_chars,
-        limiter=SlidingWindowRateLimiter(rate), active_users=ActiveUserRegistry(),
+        limiter=SlidingWindowRateLimiter(rate),
+        daily_limiter=daily_limiter,
+        active_users=ActiveUserRegistry(),
         sleep=lambda _s: None,
     )  # fmt: skip
     return ctrl, bot, engine
@@ -276,3 +291,89 @@ def test_delivery_gives_up_quietly_after_retries(caplog):
     ctrl.on_text(make_message())  # must not raise
     assert not any("Ringkasan" in t for t in texts(bot))
     assert "Telegram unreachable" in caplog.text
+
+
+def test_bot_settings_paket_d_defaults_and_env(monkeypatch):
+    valid_token = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+    monkeypatch.setenv("TELEGRAM_TOKEN", valid_token)
+    monkeypatch.delenv("BOT_ALLOW_PUBLIC", raising=False)
+    monkeypatch.delenv("BOT_DAILY_QUOTA", raising=False)
+    defaults = BotSettings.from_env(load_env=False)
+    assert defaults.allow_public is True
+    assert defaults.daily_quota == 50
+
+    monkeypatch.setenv("BOT_ALLOW_PUBLIC", "false")
+    monkeypatch.setenv("BOT_DAILY_QUOTA", "0")
+    custom = BotSettings.from_env(load_env=False)
+    assert custom.allow_public is False
+    assert custom.daily_quota == 0
+
+    monkeypatch.setenv("BOT_DAILY_QUOTA", "-1")
+    with pytest.raises(ConfigurationError):
+        BotSettings.from_env(load_env=False)
+    with pytest.raises(ValidationError):
+        BotSettings(telegram_token="x", daily_quota=-1)
+
+
+def test_allow_public_logs_warning(caplog):
+    controller(allow_public=True)
+    assert "BOT_ALLOW_PUBLIC=true" in caplog.text
+
+
+def test_fail_closed_blocks_text_and_reset_but_allows_start_and_about(caplog):
+    ctrl, bot, engine = controller(allow_public=False)
+    assert "fail-closed" in caplog.text
+
+    ctrl.on_text(make_message("harga btc", user_id=42))
+    assert engine.calls == []
+    assert "tidak memiliki akses" in texts(bot)[-1]
+
+    ctrl.on_reset(make_message("/reset", user_id=42))
+    assert "tidak memiliki akses" in texts(bot)[-1]
+
+    ctrl.on_start(make_message("/start", user_id=42))
+    assert "AlphaMacro-Crypto Agent" in texts(bot)[-1]
+
+    ctrl.on_about(make_message("/about", user_id=42))
+    assert "Privasi" in texts(bot)[-1]
+
+
+def test_daily_quota_enforced_via_state_backend_and_isolated_per_user():
+    bundle = build_state(StateSettings(backend=StateBackend.MEMORY))
+    engine = FakeEngine(state=bundle)
+    ctrl, bot, _ = controller(engine=engine, rate=20, daily_quota=2)
+
+    ctrl.on_text(make_message("tanya 1", user_id=10))
+    ctrl.on_text(make_message("tanya 2", user_id=10))
+    ctrl.on_text(make_message("tanya 3", user_id=10))
+    assert len(engine.calls) == 2
+    assert "Kuota harian" in texts(bot)[-1]
+
+    ctrl.on_text(make_message("tanya user lain", user_id=20))
+    assert len(engine.calls) == 3
+
+
+def test_daily_quota_zero_means_unlimited():
+    bundle = build_state(StateSettings(backend=StateBackend.MEMORY))
+    engine = FakeEngine(state=bundle)
+    ctrl, _, _ = controller(engine=engine, rate=20, daily_quota=0)
+
+    for idx in range(3):
+        ctrl.on_text(make_message(f"tanya {idx}", user_id=10))
+    assert len(engine.calls) == 3
+
+
+class _FailingRateLimiter:
+    async def check(self, key, rule):
+        raise RuntimeError("backend down")
+
+
+def test_daily_quota_backend_failure_fails_closed(caplog):
+    ctrl, bot, engine = controller(
+        daily_quota=5,
+        daily_limiter=_FailingRateLimiter(),
+    )
+    ctrl.on_text(make_message("harga btc", user_id=42))
+    assert engine.calls == []
+    assert "Layanan sedang sibuk" in texts(bot)[-1]
+    assert "failing closed" in caplog.text
