@@ -119,7 +119,7 @@ def _parse_api_key_hashes(value: Any) -> dict[str, ApiKeyRecord]:
 class Settings(BaseSettings):
     """Core settings. Secret fields are wrapped in SecretStr to prevent log leaks."""
 
-    model_config = SettingsConfigDict(extra="ignore", populate_by_name=True)
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore", populate_by_name=True)
 
     google_api_key: SecretStr
     tavily_api_key: SecretStr
