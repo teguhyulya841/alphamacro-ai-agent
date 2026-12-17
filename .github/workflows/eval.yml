@@ -62,7 +62,7 @@ jobs:
           python scripts/run_eval.py --mode recorded --output eval-report-recorded.json
       - name: Upload recorded evaluation report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: eval-report-recorded
           path: eval-report-recorded.json
@@ -97,7 +97,7 @@ jobs:
           fi
       - name: Upload live evaluation report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: eval-report-live
           path: eval-report-live.json
